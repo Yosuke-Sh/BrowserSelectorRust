@@ -47,6 +47,11 @@ pub fn is_registered(name: &str) -> bool {
     key_path(name).is_ok_and(|key| reg::read_string(HKEY_CURRENT_USER, &key, "").is_some())
 }
 
+/// True if the registered command runs exactly `app_path`.
+pub fn is_current(name: &str, app_path: &str) -> bool {
+    command(name).is_some_and(|c| c.eq_ignore_ascii_case(&format!("\"{app_path}\" \"%1\"")))
+}
+
 /// The registered command line, if any.
 pub fn command(name: &str) -> Option<String> {
     let key = key_path(name).ok()?;
@@ -64,6 +69,8 @@ mod tests {
         register(&name, "Test Protocol", r"C:\Apps\app.exe").unwrap();
         assert!(is_registered(&name));
         assert_eq!(command(&name).unwrap(), r#""C:\Apps\app.exe" "%1""#);
+        assert!(is_current(&name, r"C:\Apps\app.exe"));
+        assert!(!is_current(&name, r"C:\Moved\app.exe"));
         unregister(&name).unwrap();
         assert!(!is_registered(&name));
         unregister(&name).unwrap(); // idempotent

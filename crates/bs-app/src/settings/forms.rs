@@ -170,6 +170,10 @@ pub fn load(ui: &SettingsWindow, st: &State) {
     g.set_corner_radius(a.window_corner_radius.round() as i32);
     g.set_protocol_name(a.custom_protocol.as_str().into());
     g.set_register_protocol(a.register_protocol);
+    // The registry is the truth (the user or another tool may have changed it).
+    g.set_start_with_windows(bs_win::autostart::is_registered(
+        &crate::integration::reg_name(),
+    ));
 
     let d = ui.global::<VisualData>();
     d.set_window_width(v.initial_window_width.round() as i32);
@@ -233,6 +237,7 @@ pub fn read(
     set_percent(&mut a.window_opacity, g.get_window_opacity());
     set_number(&mut a.window_corner_radius, g.get_corner_radius());
     a.register_protocol = g.get_register_protocol();
+    a.start_with_windows = g.get_start_with_windows();
     if !protocol.is_empty() {
         a.custom_protocol = protocol;
     }
@@ -270,6 +275,32 @@ pub fn read(
 
 pub fn hook(ui: &SettingsWindow, shared: &Shared) {
     let weak = ui.as_weak();
+
+    for (register, done_key) in [
+        (true, "Settings.App.RegisterDone"),
+        (false, "Settings.App.UnregisterDone"),
+    ] {
+        let (s, w) = (shared.clone(), weak.clone());
+        let handler = move || {
+            with(&s, &w, |st, ui| {
+                let result = if register {
+                    crate::integration::register_browser()
+                } else {
+                    crate::integration::unregister_browser()
+                };
+                let message = match result {
+                    Ok(()) => st.i18n.get(done_key).to_owned(),
+                    Err(e) => st.i18n.format("Settings.App.RegisterFailed", &[&e]),
+                };
+                ui.global::<GeneralData>().set_status(message.into());
+            });
+        };
+        if register {
+            ui.global::<GeneralData>().on_register_browser(handler);
+        } else {
+            ui.global::<GeneralData>().on_unregister_browser(handler);
+        }
+    }
 
     let (s, w) = (shared.clone(), weak.clone());
     ui.global::<GeneralData>().on_set_default_browser(move || {

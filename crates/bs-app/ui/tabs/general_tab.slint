@@ -16,9 +16,12 @@ export global GeneralData {
     in-out property <int> corner-radius;
     in-out property <string> protocol-name;
     in-out property <bool> register-protocol;
+    in-out property <bool> start-with-windows;
     in property <string> status;
 
     callback set-default-browser();
+    callback register-browser();
+    callback unregister-browser();
 }
 
 export component GeneralTab inherits Page {
@@ -41,6 +44,7 @@ export component GeneralTab inherits Page {
             }
         }
         CheckBox { text: Tr.t("Settings.App.AlwaysResidentInTray"); checked <=> GeneralData.always-resident; }
+        CheckBox { text: Tr.t("Settings.App.StartWithWindows"); checked <=> GeneralData.start-with-windows; }
         CheckBox { text: Tr.t("Settings.App.CloseAfterLaunch"); checked <=> GeneralData.close-after-rule; }
         NumberRow {
             label: Tr.t("Settings.App.CountdownDelaySeconds");
@@ -93,6 +97,15 @@ export component GeneralTab inherits Page {
         }
         HorizontalLayout {
             alignment: start;
+            spacing: 8px;
+            Button {
+                text: Tr.t("Settings.App.RegisterAsDefaultBrowser");
+                clicked => { GeneralData.register-browser(); }
+            }
+            Button {
+                text: Tr.t("Settings.App.UnregisterDefaultBrowser");
+                clicked => { GeneralData.unregister-browser(); }
+            }
             Button {
                 text: Tr.t("Settings.App.SetAsDefaultBrowser");
                 clicked => { GeneralData.set-default-browser(); }

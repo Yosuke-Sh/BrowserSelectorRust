@@ -1,6 +1,7 @@
 //! Startup flow (port of `App.xaml.cs`): CLI -> single instance -> settings -> rules -> direct
 //! launch or picker, and the resident lifecycle (tray, picker opened and dropped per request).
 
+use crate::integration;
 use crate::picker;
 use crate::ui::{Picker, SettingsWindow, Tray};
 use crate::{ipc, logging, settings, time, tray};
@@ -402,6 +403,21 @@ pub fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if opts.register || opts.unregister {
+        let result = if opts.register {
+            integration::register_browser()
+        } else {
+            integration::unregister_browser()
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                message_box::error(None, APP_NAME, &e.to_string());
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     // Fast path: a second process hands its command line over and leaves, before anything
     // heavy (Slint, settings) is initialised. The handler only runs in the primary.
     let on_message = |message: String| {
@@ -461,6 +477,8 @@ pub fn run() -> ExitCode {
         log::warn!("appsettings.json: {e}");
         AppSettings::default()
     });
+
+    integration::refresh_stale(&app_settings);
 
     let app = Rc::new(App {
         dir: store.dir().to_path_buf(),

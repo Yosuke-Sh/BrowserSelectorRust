@@ -3,8 +3,8 @@
 use std::io;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
-    HKEY, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegDeleteTreeW,
-    RegGetValueW, RegSetKeyValueW,
+    HKEY, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::core::HSTRING;
 
@@ -82,6 +82,17 @@ pub(crate) fn set_string(root: HKEY, subkey: &str, name: &str, value: &str) -> i
 pub(crate) fn delete_tree(root: HKEY, subkey: &str) -> io::Result<()> {
     // SAFETY: plain call with an owned, NUL-terminated HSTRING.
     let rc = unsafe { RegDeleteTreeW(root, &HSTRING::from(subkey)) };
+    if rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(rc.0 as i32))
+    }
+}
+
+/// Deletes one value. A missing value or key counts as success.
+pub(crate) fn delete_value(root: HKEY, subkey: &str, name: &str) -> io::Result<()> {
+    // SAFETY: plain call with owned, NUL-terminated HSTRINGs.
+    let rc = unsafe { RegDeleteKeyValueW(root, &HSTRING::from(subkey), &HSTRING::from(name)) };
     if rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND {
         Ok(())
     } else {

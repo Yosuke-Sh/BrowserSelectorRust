@@ -443,3 +443,60 @@ fn esc_closes_an_open_dialog_but_not_the_settings_window() {
     w.post(WM_CLOSE, 0, 0);
     assert_eq!(p.wait_exit(10), 0);
 }
+
+// ---------------------------------------------------------------- system integration
+
+#[test]
+fn register_and_unregister_flags_manage_the_browser_registration() {
+    let _g = serial();
+    let sb = Sandbox::new(|_| {});
+    let exe = env!("CARGO_BIN_EXE_browser-selector");
+    assert!(!bs_win::browser_registration::is_registered(&sb.reg_name));
+    assert_eq!(sb.spawn(&["--register"]).wait_exit(15), 0);
+    assert!(bs_win::browser_registration::is_registered(&sb.reg_name));
+    assert!(bs_win::browser_registration::is_current(&sb.reg_name, exe));
+    assert_eq!(sb.spawn(&["--unregister"]).wait_exit(15), 0);
+    assert!(!bs_win::browser_registration::is_registered(&sb.reg_name));
+}
+
+#[test]
+fn saving_settings_toggles_autostart_from_the_registry_state() {
+    let _g = serial();
+    let sb = Sandbox::new(|_| {});
+    let exe = env!("CARGO_BIN_EXE_browser-selector");
+    let name = &sb.reg_name;
+    let save_and_close = |p: &mut Proc, click: bool| {
+        let w = p.wait_main_window();
+        sleep_ms(800);
+        let (cw, ch) = w.client_size();
+        let scale = cw as f64 / 820.0;
+        if click {
+            w.click(
+                (AUTOSTART_BOX.0 * scale) as i32,
+                (AUTOSTART_BOX.1 * scale) as i32,
+            );
+            sleep_ms(200);
+        }
+        w.click(cw - (185.0 * scale) as i32, ch - (28.0 * scale) as i32);
+        assert_eq!(p.wait_exit(10), 0, "Save closes the window");
+    };
+
+    // Off -> tick the box -> Save registers `"<exe>" --tray`.
+    save_and_close(&mut sb.spawn(&["--settings"]), true);
+    assert!(
+        bs_win::autostart::is_current(name, exe),
+        "registered after Save"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&sb.file("appsettings.json")).unwrap();
+    assert_eq!(json["StartWithWindows"], json!(true));
+
+    // The window shows the registry state: opens ticked, Save without a click keeps it.
+    save_and_close(&mut sb.spawn(&["--settings"]), false);
+    assert!(bs_win::autostart::is_registered(name));
+    // Untick -> Save removes it.
+    save_and_close(&mut sb.spawn(&["--settings"]), true);
+    assert!(!bs_win::autostart::is_registered(name));
+}
+
+/// Position of the "start with Windows" checkbox in the settings window at 820 logical px.
+const AUTOSTART_BOX: (f64, f64) = (40.0, 222.0);

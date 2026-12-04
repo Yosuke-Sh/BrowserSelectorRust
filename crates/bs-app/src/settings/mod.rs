@@ -188,6 +188,7 @@ impl State {
         log::info!("settings saved");
 
         apply_protocol(&self.app, &app).map_err(|e| failed(&e))?;
+        crate::integration::set_autostart(app.start_with_windows).map_err(|e| failed(&e))?;
         let restart = app.always_resident_in_tray != self.app.always_resident_in_tray
             || app.language != self.app.language;
         (self.app, self.visual, self.log) = (app, visual, log);

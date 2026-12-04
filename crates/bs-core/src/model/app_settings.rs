@@ -35,6 +35,8 @@ pub struct AppSettings {
     pub language: String,
     pub custom_protocol: String,
     pub register_protocol: bool,
+    /// Start at Windows logon. The registry is the source of truth; this mirrors it.
+    pub start_with_windows: bool,
     pub close_after_url_rule_match: bool,
     pub enable_glass_effect: bool,
     /// Seconds before auto-launching the default browser; 0 disables.
@@ -63,6 +65,7 @@ impl Default for AppSettings {
             language: "en-US".into(),
             custom_protocol: "browserselector".into(),
             register_protocol: true,
+            start_with_windows: false,
             close_after_url_rule_match: true,
             enable_glass_effect: true,
             default_delay: 0,

@@ -71,6 +71,8 @@ pub fn sleep_ms(ms: u64) {
 pub struct Sandbox {
     pub root: PathBuf,
     pub instance: String,
+    /// Throwaway `BS_REG_NAME`: Run value and browser registration of this sandbox.
+    pub reg_name: String,
 }
 
 impl Sandbox {
@@ -138,6 +140,11 @@ impl Sandbox {
         );
         Self {
             root,
+            reg_name: format!(
+                "BsE2e{}x{}",
+                std::process::id(),
+                tag.rsplit('-').next().unwrap()
+            ),
             instance: tag,
         }
     }
@@ -180,6 +187,7 @@ impl Sandbox {
         c.args(args)
             .env("APPDATA", &self.root)
             .env("BS_INSTANCE_NAME", &self.instance)
+            .env("BS_REG_NAME", &self.reg_name)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -193,6 +201,9 @@ impl Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
+        // Whatever the test (or a failing assertion) left in HKCU under the throwaway name.
+        let _ = bs_win::autostart::unregister(&self.reg_name);
+        let _ = bs_win::browser_registration::unregister(&self.reg_name);
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }

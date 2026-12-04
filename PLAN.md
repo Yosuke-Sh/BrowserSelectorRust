@@ -594,3 +594,25 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 - 実画面での Mica/Acrylic/MicaAlt の見た目と、窓の角丸 3 段階の見た目（DWM 属性の値のみ確認）。
 - システムテーマ変更への追従（開くたびに読み取る実装。実際の切替は未確認）、ハイコントラスト、マルチモニタ/異 DPI。
 - ホバーのアニメーションの見た目（静止画のみ）。
+
+
+## Phase 7 結果
+
+実施日: 2026-12-05 / システム連携（自動起動・ユーザー単位のブラウザ登録・プロトコルのパス更新）。
+
+### 実装内容
+- **自動起動**: `AppSettings.StartWithWindows`（既定 false、既存 JSON と互換）。`bs-win::autostart`（register / unregister / is_registered / is_current）が HKCU `Software\Microsoft\Windows\CurrentVersion\Run` の値 `BrowserSelectorRust` に `"<exe>" --tray` を書く。設定画面を開くときのチェック状態は**レジストリの実状態**から取り、保存時にチェックに合わせて登録/削除する（JSON の値はミラー）。
+- **ユーザー単位のブラウザ登録**: `bs-win::browser_registration`。.iss と同じ構造を HKCU に書く（`Software\Clients\StartMenuInternet\<名>` + Capabilities の URLAssociations http/https・FileAssociations .htm/.html・DefaultIcon・shell\open\command、`Software\RegisteredApplications\<名>`、ProgID `<名>.http|https|htm|html` の `shell\open\command` = `"<exe>" "%1"`）。名前は `BrowserSelectorRust`（WPF 版と共存）。登録/解除後に `SHChangeNotify(SHCNE_ASSOCCHANGED)`。設定「一般」に「既定のブラウザとして登録」「登録解除」ボタン（即時実行、結果はステータス表示）。ロケール 3 言語に 6 キー追加。
+- **CLI**: `--register` / `--unregister`（ヘルプにも記載。メッセージボックスはエラー時のみ。終了コード 0/1。インストーラ用）。
+- **プロトコル**: 既存の HKCU 登録が `"<exe>" "%1"` を書くことを確認。`integration::refresh_stale` が起動時に、(a) RegisterProtocol が true でコマンドが現在の exe と違う、(b) 自動起動 / ブラウザ登録が**すでに存在**して exe パスが違う場合に再登録する（ユーザーが頼んでいない登録は作らない）。
+- **exe パス**: すべて `std::env::current_exe()`。`bs-app/src/integration.rs` に集約。
+- 環境変数 `BS_REG_NAME`: Run の値名とブラウザ登録名を差し替える（テスト用）。
+
+### テスト
+- 単体: autostart / browser_registration / protocol（使い捨て名、Drop ガードで後始末）、cli の新フラグ。
+- E2E（2 件追加）: `--register` / `--unregister` でレジストリ状態が変わる、設定画面でチェック → 保存で Run 値が `"<exe>" --tray` になり JSON に反映、再度開くとチェック済み、外して保存で削除。Sandbox の Drop が使い捨て名の Run 値とブラウザ登録を必ず削除（全 E2E で `BS_REG_NAME` を設定するので、保存系テストが実際の値に触れない）。
+
+### 未検証・注意
+- Windows の「既定のアプリ」一覧に実際に表示されること、既定に設定した後のリンク起動（実機での手動確認が必要）。
+- チェックボックスのクリック位置は固定座標（一般タブのレイアウトを変えるとテストの座標調整が必要）。
+- Windows 11 では既定ブラウザの変更は「既定のアプリ」画面でユーザーが選ぶ必要がある（プログラムからは変更できない）。
