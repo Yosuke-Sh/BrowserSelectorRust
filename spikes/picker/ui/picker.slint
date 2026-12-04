@@ -1,0 +1,43 @@
+component Tile inherits Rectangle {
+    in property <color> tint;
+    in property <string> label;
+    background: tint;
+    border-radius: 14px;
+    Text {
+        text: root.label;
+        color: white;
+        font-size: 16px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component Picker inherits Window {
+    // transparent window background: lets the DWM backdrop show through
+    background: bg;
+    no-frame: true;
+    width: 620px;
+    height: 300px;
+
+    in property <color> bg: transparent;
+    in property <[color]> tints: [
+        #e5484dcc, #f76b15cc, #ffc53dcc, #30a46ccc, #0091ffcc, #8e4ec6cc,
+    ];
+
+    Text {
+        x: 20px;
+        y: 14px;
+        text: "Open with...   https://example.com/";
+        color: white;
+        font-size: 18px;
+    }
+    for t[i] in tints: Tile {
+        x: 20px + mod(i, 3) * 196px;
+        y: 60px + floor(i / 3) * 112px;
+        width: 184px;
+        height: 100px;
+        tint: t;
+        label: "Browser " + (i + 1);
+    }
+}
+

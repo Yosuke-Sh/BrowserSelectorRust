@@ -1,0 +1,11 @@
+# Phase 0 spikes: a separate workspace so each spike can pick its own Slint renderer features.
+[workspace]
+resolver = "2"
+members = ["tray-idle", "picker"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3

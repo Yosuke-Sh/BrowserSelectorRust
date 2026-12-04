@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/bs-core", "crates/bs-win", "crates/bs-app"]
+# spikes/ is its own workspace (feature sets differ per renderer)
+exclude = ["spikes"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

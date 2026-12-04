@@ -1,0 +1,287 @@
+# BrowserSelector Rust版 移行計画
+
+作成日: 2026-12-04
+移植元: `D:\Project\BrowserSelector`（WPF / .NET 10, v0.3.7, src 約21k行 / tests 約16k行）
+
+## 1. 目的と前提
+
+- **目的**: Rust学習 + トレイ常駐時のメモリ使用量最小化
+- **最重要KPI**: 常駐アイドル時のメモリ（Private Working Set）
+- **方針**: 既存WPF版の機能を段階的に移植。各フェーズ末に計測ゲートを置き、目標未達なら設計を見直す
+- **役割分担**: 計画・レビュー = Opus / 実装 = Sonnet（フェーズ単位でサブエージェントに委譲し、完了ごとにOpusがレビュー）
+
+### メモリ目標（推定値。Phase 0/3/4で実測し見直す）
+
+| 状態 | 目標 (Private WS) | 参考: WPF版 |
+|---|---|---|
+| 常駐アイドル（ウィンドウなし） | ≤ 8 MB | 60〜100 MB |
+| ピッカー表示中 | ≤ 35 MB | 同上 |
+| ピッカー閉鎖後 | ≤ 10 MB | 同上 |
+| 冷起動→ピッカー表示 | ≤ 150 ms | 数百ms〜1s超 |
+
+> Phase 0 実測後の注記: 指標は Private Working Set（タスクマネージャの「メモリ」）で見る。目標値は現実的と判断し数値は変更しない（詳細は「Phase 0 結果」）。冷起動は OS のプロセス起動分（Defender 等で 130〜280ms）が支配的で、150ms 目標は常駐化（ゲート側）で達成する前提に読み替える。
+
+## 2. 技術選定
+
+| 領域 | 採用 | 理由 / 備考 |
+|---|---|---|
+| 言語/ツールチェーン | Rust stable, `x86_64-pc-windows-msvc` | 要 rustup + VS Build Tools (C++)。**現環境に未インストール** |
+| GUI | **Slint 1.x**（`backend-winit` + `renderer-software`） | XAMLに近い宣言的DSLで学習効果大。ソフトウェアレンダラはGPUコンテキスト/ドライバDLLを読み込まず省メモリ |
+| GUI（ガラス時の代替） | Slint `renderer-femtovg`（OpenGL） | ソフトウェアレンダラで透過合成できない場合のみ、ガラス有効時に実行時選択（`BackendSelector`）。Phase 0のスパイクで決定 |
+| Win32 API | `windows` crate (windows-rs) | レジストリ, ExtractIconExW, DWM, ShellExecute, Mutex, NamedPipe, Monitor |
+| トレイ | `tray-icon` | Slint(winit)のメインスレッドWin32メッセージループ上で動作 |
+| 設定 | `serde` + `serde_json` | 既存JSON（PascalCase, enum=数値, Color=`{A,R,G,B}`）と互換 |
+| CLI | `lexopt` | 依存最小。clapは不要 |
+| ログ | `log` + 自前ファイルロガー（数十行） | 追加依存を避ける |
+| HTTP/更新 | `ureq`（rustls） + `sha2` + `zip` + `self-replace` | 同期で十分。更新は別exe不要 |
+| リソース埋込 | `winresource` (build.rs) | アイコン + app.manifest（PerMonitorV2 DPI） |
+| テスト | 標準 `cargo test` | bs-coreに単体テスト集中。C#のUrlRule等テストケースを移植 |
+
+### 採用しなかった案
+- **Tauri**: WebView2常駐でメモリ大（目的に反する）
+- **egui**: 即時モード + GPUコンテキスト常時、見た目調整コスト大
+- **Win32直描画**: 最小メモリだが学習コストに対し工数過大。必要なら後でピッカーだけ置換可能な構成にする
+
+## 3. メモリ設計（最重要）
+
+1. **常駐プロセスはウィンドウを持たない**: アイドル時はトレイアイコン + パイプサーバースレッドのみ
+2. **ウィンドウは毎回生成・破棄**: ピッカー/設定を閉じたらSlintコンポーネントをdropし、レンダラ資源を解放
+3. **閉鎖後にワーキングセットをトリム**: `SetProcessWorkingSetSizeEx(-1,-1)` または `EmptyWorkingSet`
+4. **アイコンはメモリキャッシュのみ・ピッカー存続中だけ保持**: 閉鎖時に破棄（再抽出は数ms）
+5. **ソフトウェアレンダラ既定**: GPU/OpenGLドライバの読み込みを回避
+6. **常駐スレッド最小**: メイン（UI/トレイ）+ パイプ待受1本。tokio等の非同期ランタイムは使わない
+7. **計測を組み込む**: `GetProcessMemoryInfo` の値を状態遷移時にdebugログ出力（`--debug-mem`）
+
+## 4. フォルダ構造
+
+```
+BrowserSelectorRust/
+├── Cargo.toml                  # workspace定義, [profile.release] lto/strip/panic=abort/codegen-units=1
+├── Cargo.lock
+├── rust-toolchain.toml         # stable 固定
+├── .gitignore
+├── README.md
+├── PLAN.md                     # 本書
+├── CHANGELOG.md
+│
+├── crates/
+│   ├── bs-core/                # 純粋ロジック。Windows依存なし → 高速にテスト可能
+│   │   ├── Cargo.toml
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── model/
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── browser.rs        # Browser, BrowserType
+│   │   │   │   ├── url_rule.rs       # UrlRule + マッチング（ワイルドカード, host/path）
+│   │   │   │   ├── app_settings.rs
+│   │   │   │   ├── visual_settings.rs
+│   │   │   │   ├── log_settings.rs
+│   │   │   │   └── color.rs          # {A,R,G,B} / "#AARRGGBB" 両対応のserde
+│   │   │   ├── rules.rs              # 優先度順のルール評価
+│   │   │   ├── cli.rs                # -d/-b/--silent/--auto-launch/--help/--version/URL
+│   │   │   ├── url.rs                # URL正規化・検証（最大8191文字）
+│   │   │   ├── i18n.rs               # ロケールJSON読み込み, キー→文字列
+│   │   │   ├── settings_store.rs     # 読み書き（パス注入でテスト可能）, 旧版インポート
+│   │   │   └── layout.rs             # タイル配置計算
+│   │   └── tests/
+│   │       └── fixtures/             # 既存WPF版のJSONサンプル（互換性テスト）
+│   │
+│   ├── bs-win/                 # windows-rs ラッパ。unsafeはここに閉じ込める
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── registry.rs           # ブラウザ検出（App Paths, StartMenuInternet）
+│   │       ├── icon.rs               # ExtractIconExW → RGBA バッファ
+│   │       ├── launch.rs             # ブラウザ起動（引数組立・エスケープ）
+│   │       ├── single_instance.rs    # 名前付きMutex + NamedPipe（URL転送）
+│   │       ├── dwm.rs                # Mica/Acrylic/MicaAlt, 角丸, ダークモード
+│   │       ├── monitor.rs            # カーソル位置のモニタ取得
+│   │       ├── memory.rs             # ワーキングセット計測・トリム
+│   │       ├── protocol.rs           # カスタムプロトコル登録(HKCU)
+│   │       ├── default_apps.rs       # ms-settings:defaultapps を開く
+│   │       └── theme.rs              # システムのライト/ダーク取得
+│   │
+│   └── bs-app/                 # 実行ファイル（browser-selector.exe）
+│       ├── Cargo.toml
+│       ├── build.rs                  # slint-build + winresource
+│       ├── app.manifest
+│       ├── ui/                       # Slint DSL
+│       │   ├── picker.slint          # ブラウザ選択画面
+│       │   ├── settings.slint        # 設定画面（タブ）
+│       │   ├── dialogs/
+│       │   │   ├── browser_edit.slint
+│       │   │   ├── rule_edit.slint
+│       │   │   └── icon_select.slint
+│       │   ├── components/
+│       │   │   ├── browser_tile.slint
+│       │   │   └── url_box.slint
+│       │   └── theme.slint           # 色・寸法のglobal
+│       └── src/
+│           ├── main.rs               # #![windows_subsystem="windows"], 起動分岐
+│           ├── app.rs                # 状態管理, ウィンドウ生成/破棄
+│           ├── picker.rs             # ピッカーのRust側ロジック
+│           ├── settings_window.rs
+│           ├── tray.rs
+│           ├── ipc.rs                # パイプ受信 → slint::invoke_from_event_loop
+│           ├── updater.rs            # GitHub Releases, SHA256, self-replace
+│           └── logging.rs
+│
+├── assets/
+│   ├── icons/                  # app.ico, tray.ico（既存から流用）
+│   └── locales/                # en-US.json, ja-JP.json, zh-CN.json（既存から流用）
+│
+├── installer/
+│   └── BrowserSelector.iss     # 既存Inno Setupを流用（.NETチェック削除, 新AppId）
+│
+├── scripts/
+│   └── measure-memory.ps1      # 状態ごとのメモリ計測
+│
+└── .github/workflows/
+    ├── ci.yml                  # fmt / clippy -D warnings / test
+    └── release.yml             # ビルド → インストーラ → SHA256SUMS.txt
+```
+
+crateを3つに分ける理由:
+- `bs-core`: Slint/windows-rsのビルドを待たずに `cargo test -p bs-core` が数秒で回る
+- `bs-win`: unsafeコードを1か所に隔離（学習上もレビュー上も明確）
+- `bs-app`: UIと配線だけ
+
+## 5. フェーズ計画
+
+各フェーズ = Sonnetへの1委譲単位。完了条件を満たしたらOpusがレビューして次へ進む。
+
+### Phase 0: 環境構築 + 技術スパイク
+- rustup / MSVC Build Tools のインストール確認、`git init`
+- workspace骨格、CI（fmt/clippy/test）
+- **スパイク（最重要）**: Slintソフトウェアレンダラ + DWM Micaでの透過合成が成立するか検証
+  - 成立 → ソフトウェアレンダラ一本
+  - 不成立 → ガラス有効時のみfemtovgを実行時選択（メモリ差を実測して記録）
+- スパイクで実測: 空ウィンドウ表示時/破棄後のメモリ、`tray-icon`のみのアイドルメモリ
+- **完了条件**: 計測値をPLAN.mdに追記し、レンダラ方針を確定
+
+### Phase 1: bs-core
+- モデル + serde（既存JSONファイルをfixtureにした互換テスト）
+- UrlRuleマッチング（C#版 `UrlRule.IsMatch` の挙動を完全移植、既存テストケースも移植）
+- CLIパース、URL検証、i18n、settings_store（`%AppData%\BrowserSelector` からの読み込み）
+- **設定の保存先**: 当面 `%AppData%\BrowserSelectorRust\`。初回起動時に旧版の設定をインポート（WPF版と並行稼働しても競合しない）
+- **完了条件**: `cargo test -p bs-core` が全件成功、clippyで警告ゼロ
+
+### Phase 2: bs-win
+- ブラウザ検出（WPF版 `WindowsRegistryService` と同等の結果）、アイコン抽出、起動、単一インスタンス+パイプ、モニタ、メモリ計測
+- **完了条件**: 実機で検出結果がWPF版と一致。単一インスタンスのテスト（2プロセス目のURLが転送される）
+
+### Phase 3: ピッカーMVP
+- タイル表示、クリック/Enter/矢印/Tab/Esc/ホットキー、URL入力欄、カウントダウン自動起動
+- ルール一致時の自動起動（`CloseAfterUrlRuleMatch`）、`-b` / `-d` / `--silent` / `--auto-launch`
+- カーソルのあるモニタに表示、AlwaysOnTop
+- **ゲート**: 冷起動時間 ≤ 150ms、表示中 ≤ 35MB
+
+### Phase 4: 常駐
+- トレイ（メニュー: 開く/設定/終了）、パイプ経由でピッカー表示、閉じたら破棄 + ワーキングセットトリム
+- `AlwaysResidentInTray` が無効なら従来どおり1回で終了
+- **ゲート**: アイドル ≤ 8MB。開閉100回でメモリリークなし（`measure-memory.ps1`）
+
+### Phase 5: 見た目
+- バックドロップ（Mica/Acrylic/MicaAlt/半透明単色/不透明）、ライト/ダーク/システム追従
+- VisualSettingsの反映（色、グラデーション、タイル寸法・角丸・立体表現、アイコン倍率、フォーカスリング）
+- ホバーアニメーション（Slintの `animate`）
+
+### Phase 6: 設定画面
+- タブ: 一般 / ブラウザ / URLルール / 表示 / 言語 / ログ / 更新
+- ブラウザ編集・ルール編集・アイコン選択ダイアログ、並べ替え、インポート/エクスポート
+- 「既定のブラウザに設定」ボタン（`ms-settings:defaultapps`）
+
+### Phase 7: システム連携
+- カスタムプロトコル登録（HKCU）、自動起動（スタートアップ登録）
+
+### Phase 8: 自動更新
+- GitHub Releasesの確認（間隔設定、プレリリース、スキップ版）、ダウンロード、`SHA256SUMS.txt`照合、`self-replace`で置換 → 再起動
+- 非モーダル通知（トレイバルーン or ピッカー内バナー）
+
+### Phase 9: 配布
+- Inno Setup（既存の.issを流用: .NET Runtimeチェック削除、新AppId GUID、StartMenuInternet/Capabilities登録）
+- release.yml、wingetマニフェスト
+
+### Phase 10: 仕上げ
+- README / USER_MANUAL、WPF版との機能差分表、v1.0.0
+
+## 6. 移植しないもの（YAGNI）
+
+- DIコンテナ / MVVMフレームワーク → Rustの構造体 + Slintのプロパティで足りる
+- E2E / UI / Performance / Security の各テストプロジェクト → core単体テスト + 計測スクリプトに集約
+- カスタム言語ファイル管理ダイアログ（LanguageManagementDialog）→ Phase 10以降で必要なら対応
+- BenchmarkDotNet、SonarQube、StyleCop → `clippy` + `rustfmt` で代替
+- MSI(WiX) → Inno Setupのみ
+
+## 7. リスクと対策
+
+| リスク | 影響 | 対策 |
+|---|---|---|
+| ソフトウェアレンダラでMica透過不可 | 見た目 or メモリの妥協 | Phase 0のスパイクで先に判定。レンダラを実行時切替 |
+| Slintで複雑な設定画面の実装工数 | 遅延 | 設定画面はPhase 6に後回し。それまではJSON直接編集 + WPF版設定画面で代用可 |
+| GPU/ウィンドウ資源が破棄後も残る | 常駐メモリ増 | Phase 4で開閉100回テスト。だめならピッカーを子プロセス化（常駐側はトレイのみ） |
+| 旧設定JSONとの非互換 | 設定消失 | fixtureで互換テスト。インポートのみで旧ファイルは書き換えない |
+| コード署名なし | SmartScreen警告 | 既存と同じ（SHA256検証を維持） |
+| Rust学習曲線 | 速度低下 | unsafeはbs-winに隔離。各フェーズでOpusがレビュー＆解説 |
+
+## 8. 進め方
+
+1. この計画の承認
+2. Phase 0（環境構築 + スパイク）をSonnetに委譲 → 結果を見てレンダラ方針を確定
+3. 以降は1フェーズずつ委譲・レビュー・計測を繰り返す
+
+
+## Phase 0 結果
+
+実施日: 2026-12-04 / Slint 1.19.1, tray-icon 0.28.0, windows 0.101.0, Rust 1.100.1 (MSVC)。スパイクコードは `spikes/`（独立ワークスペース。`picker` は `--features sw|gl` でレンダラを切替）。すべて release ビルド（lto, panic=abort, strip）で計測。
+
+### 計測結果
+
+Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、いずれもプロセス内の `GetProcessMemoryInfo`。PrivateWS は外部から `Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate`（タスクマネージャ相当）で取得。`Get-Process` の PrivateMemorySize64 / WorkingSet64 もプロセス内の値と一致した。
+
+| シナリオ | Private | WorkingSet | PrivateWS (外部) |
+|---|---|---|---|
+| (a) トレイのみ・ウィンドウなし・3秒後（トリム前） | 2.1 MB | 11.8〜20 MB ※ | 約 0.1 MB※※ |
+| (a) 同・WSトリム後 | 2.1 MB | 0.2 MB | 約 0.0 MB |
+| (b) software + 表示中 | 4.6 MB | 19.1 MB | 3.9 MB |
+| (b) 閉鎖後2秒（トリムなし） | 3.1 MB | 17.7 MB | － |
+| (b) 閉鎖 + トリム後2秒 | 3.1 MB | 0.2 MB | 約 0.0 MB |
+| (b) 20回開閉後（トリムなし） | 3.3 MB | 6.0 MB | － |
+| (b) 20回開閉 + トリム後 | 3.3 MB | 0.3 MB | － |
+| (c) femtovg + 表示中 | 158〜159 MB | 116.5 MB | 86.4 MB |
+| (c) 閉鎖後2秒（トリムなし） | 90 MB | 75 MB | － |
+| (c) 閉鎖 + トリム後2秒 | 85 MB | 0.2 MB | 約 0.1 MB |
+| (c) 20回開閉後（トリムなし） | 89〜91 MB | 37.6 MB | － |
+| (c) 20回開閉 + トリム後 | 85〜87 MB | 0.3 MB | － |
+
+※ WorkingSet のばらつきは共有DLLページ（user32, shell32 等）の数え方による。初回実行は 20MB、2回目以降 11.8MB。
+※※ 起動3.5秒時点の外部採取がトリム直後と重なったため、トリム前の PrivateWS 値は取れていない（Private=2.1MB が上限の目安）。常駐アイドルは Private 約2MB、トリム後の WS は 1MB 未満で、目標 ≤ 8MB を大きく下回る。
+
+リーク確認: 20回開閉で software は Private 3.1 → 3.3 MB（+0.2MB、実質リークなし）。femtovg は 1回開いた後 85〜90MB が閉鎖後も戻らず（GL ドライバ/コンテキスト常駐）、以降の開閉では増えない。Phase 4 での100回テストは引き続き実施する。
+
+### Mica / Acrylic の成否
+
+- 設定: `background: transparent` + `no-frame: true`（Slint）、`DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)`、`DwmExtendFrameIntoClientArea(-1,-1,-1,-1)`、`DWMWA_USE_IMMERSIVE_DARK_MODE`、`DWMWA_WINDOW_CORNER_PREFERENCE=ROUND`。ウィンドウ生成後（`show()` から1回イベントループを回した後）に HWND を取得して適用。HWND は `raw-window-handle-06` feature で `window().window_handle()` から取得でき、winit に直接依存しなくてよい。
+- **software レンダラ: 成立するとみられる**。透過背景でも DWM 属性の呼び出しはすべて成功。`PrintWindow(PW_RENDERFULLCONTENT)` で背景ピクセルを見ると、バックドロップ未指定では黒 (0,0,0)、Mica で (32,32,32)、Acrylic で (84,84,84)、Tabbed で (32,32,32)、Auto(0) で黒となり、バックドロップ種別の違いがピクセルに現れた。`DwmExtendFrameIntoClientArea` を使わない場合は黒のまま。仕組みは「ソフトウェアレンダラは alpha を出力せず、透明部分は黒で描かれる。DWM が拡張フレーム領域の黒をガラスとして扱う」ため。
+  - 制約: タイルの半透明（alpha）は背景ではなく黒と合成される（例 `#e5484dcc` は暗くなる）。文字のアンチエイリアス縁も黒寄りになる。タイルは不透明色で設計すれば問題ない（半透明タイル越しにMicaを見せる表現は不可）。
+- **femtovg**: 同じ設定で DWM 呼び出しは成功。ウィンドウ背景は Mica 色になったが、PrintWindow では GL の内容（タイル）を取得できず、見た目の確認は不能。`with_winit_window_attributes_hook(with_transparent(true))` の有無で差は検出できなかった。
+- **未確認事項**: このセッションでは画面キャプチャ（`CopyFromScreen`）にウィンドウが写らず（壁紙のみ。メモ帳でも同様）、目視によるMicaの確認はできていない。上記は PrintWindow のピクセル値に基づく判断。実機で `spikes\target-sw\release\spike-picker.exe --backdrop=2 --dark`（要ビルド）を一度目視してほしい。
+
+### 冷起動
+
+- プロセス作成から `main` 先頭まで 130〜280ms（Slint を含む 8MB の exe。ローダ/Defender スキャン由来で、同環境の最小 Rust exe は起動〜終了 8ms なので、DLL数・サイズの影響が大きい）。
+- `main` 先頭 → `show()` 完了は software で約 6ms、femtovg で約 110〜150ms。
+- したがって software の「プロセス作成 → ウィンドウ表示要求完了」は約 260〜280ms。ただし最初のフレームが実際に描画された時刻は測れていない（software レンダラには RenderingNotifier がない）ため近似値。非常駐起動で ≤150ms を満たすのは難しく、常駐（プロセス起動コストなし）か、起動ゲートの目標を見直す必要がある。
+
+### 結論
+
+- **レンダラは software 一本で確定**（femtovg は表示中 +150MB、閉鎖後も +85MB 残るため不採用。実行時切替の必要もなし）。
+- ウィンドウは毎回生成・破棄、閉鎖後に `K32EmptyWorkingSet` でトリムする方針（§3）は有効。トリム後の WS は 0.3MB まで落ちる（ただしこれは数値上の見え方で、再度ページインされる）。
+- メモリ目標（§1）は据え置き。実測は目標を大きく下回っている。ピッカー表示中 Private 4.6MB / PrivateWS 3.9MB は、実アイコン・テキストが増えても ≤35MB に収まる見込み。
+
+### 問題・注意点
+
+1. **ビルド環境**: VS 18 Community（`C:\Program Files\Microsoft Visual Studio\18`）は x64 ライブラリが欠けており、Rust が最新の VS として選んでリンクエラー (`LNK1104: msvcrt.lib`) になる。回避策として VS 2019 Build Tools の `vcvars64.bat` を実行してから `cargo` を呼んだ（その際 `vswhere.exe` 未検出の警告が出るが無害）。恒久対策は VS 18 に「C++ x64 ツール」ワークロードを追加するか、2019 を常に vcvars 経由で使うこと。GitHub Actions では問題なし。
+2. Slint 1.19 は `compat-1-18` feature の明示が必須（default-features を切る場合）。
+3. Slint 1.19 にはネイティブの `system-tray` feature（`SystemTrayIcon`）があるが今回は未検証。Phase 4 で `tray-icon` と比較する価値あり（依存が減る可能性）。
+4. 計測コード（`bs-win::memory`）は Phase 2 の `memory.rs` の先行実装として残した。

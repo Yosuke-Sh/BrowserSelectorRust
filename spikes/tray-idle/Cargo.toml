@@ -1,0 +1,11 @@
+[package]
+name = "spike-tray-idle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bs-win = { version = "0.1.0", path = "../../crates/bs-win" }
+slint = { version = "1.19.1", default-features = false, features = ["compat-1-18", "std", "backend-winit", "renderer-software"] }
+tray-icon = { version = "0.28.0", default-features = false }
+

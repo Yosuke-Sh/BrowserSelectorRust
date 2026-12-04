@@ -1,0 +1,8 @@
+[package]
+name = "bs-app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bs-core = { version = "0.1.0", path = "../bs-core" }
+bs-win = { version = "0.1.0", path = "../bs-win" }
