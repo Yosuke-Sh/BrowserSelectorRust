@@ -10,7 +10,7 @@ pub const MAX_URL_LENGTH: usize = 8191;
 pub const HELP_TEXT: &str = "\
 BrowserSelector - 複数ブラウザ選択・起動ツール
 
-使用法: BrowserSelector.exe [オプション] [URL]
+使用法: browser-selector.exe [オプション] [URL]
 
 オプション:
   -d, --delay <秒>       既定ブラウザへ自動起動するまでの秒数を指定します（0で無効）

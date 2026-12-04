@@ -669,3 +669,58 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 
 ### 未検証
 - 実際の GitHub 上での release.yml 実行（リポジトリ未作成）、choco での Inno Setup 導入、winget validate / 提出、対話モードの画面（言語選択・タスクページ・アンインストール確認ダイアログ）、更新からの `/SILENT` 実行、Program Files など書込不可パスへの導入。LICENSE ファイルがリポジトリに無く、winget の `License: MIT` は WPF 版に合わせた仮置き。
+
+
+## Phase 10 結果
+
+実施日: 2026-12-05 / ドキュメント整備と仕上げ（新機能なし、バージョンは 0.9.0 のまま）。`cargo fmt --all --check`、`clippy --workspace --all-targets -D warnings` クリーン、`cargo test --workspace --release -- --test-threads=1`（bs-core 93 + bs-win 21 + bs-app 27 + E2E 22 + 更新 E2E 8 = 171 件）成功。
+
+### 追加・更新したドキュメント
+- `README.md`: 全面書き換え（特徴、インストール、CLI 表（`bs-core` の `HELP_TEXT` から作成）、設定の場所、メモリの実測値と測定方法、ビルド、テスト、構成、WPF 版との違い）。スクリーンショット欄は準備中。
+- `docs/USER_MANUAL.md`: ピッカーの操作、設定画面（タブごと）、URL ルール（修正後のワイルドカードと例）、トレイ / 自動起動 / 既定のブラウザ、更新、トラブルシューティング（ログ、初期化、メッセージボックス、WPF 版へ戻す方法とプロトコル登録の注意）。
+- `docs/MIGRATION_FROM_WPF.md`: 全フェーズの差異・省略を集約した機能差分表、設定の取り込み仕様、共存の仕組み。
+- `docs/ARCHITECTURE.md`: クレートの責務、起動フロー、ウィンドウの寿命とメモリ設計、スレッド、`unsafe` の場所、Slint との結びつき、テスト戦略。
+- `CHANGELOG.md`: 未リリースの項目を追加。
+
+### コード整理（挙動の変更なし）
+- `grep` で `TODO` / `FIXME` / `unimplemented` / 「not yet」を確認: 該当なし。非テストコードの `unwrap()` / `expect()` はなし（`build.rs` のビルド時 `expect` のみ）。`#[allow(dead_code)]` は E2E の共通コード（`tests/common/mod.rs`）のみ。`shortcut:` は 2 件（`settings_store.rs` の保存リトライなし、`url.rs` の URL パーサの制限）で、いずれも意図した制限。
+- `--help` の使用法を `BrowserSelector.exe` → `browser-selector.exe` に修正。
+- `clippy -W clippy::pedantic` を確認: 警告の大半は `must_use`（約 60）、数値キャスト（約 120。UI の座標計算など値域が明らかなもの）、`# Errors` 節、doc のバッククォート、`windows` crate 呼び出し周りの raw pointer 警告。バグにつながるものはなく、CI では有効にしない。有効にするなら `#![warn(clippy::pedantic)]` ではなく、`cast_*` と `must_use_candidate` を許可した上で `redundant_closure_for_method_calls` などを直すのが現実的。
+
+### 残した課題（コード側）
+- ロケールキー `TrayMenu.OpenSettingsFolder` は未使用（3 言語のファイルに残置）。
+- 保存時のリトライなし、URL パーサの制限（パーセントデコード・IDN・`..` 正規化なし）、ログのローテーションなし、時刻は UTC。
+- 更新テスト `picker_banner_shows_the_cached_update_and_later_hides_it` が、他の作業と並行したときに 1 回だけ「banner hidden」でタイムアウトした（単独の再実行と全体の再実行はいずれも成功）。実クリックの座標とタイミングに依存するため、PC を操作しながら E2E を流さないこと。
+
+## 現状まとめ
+
+### 完了したフェーズ
+Phase 0（スパイク）〜 Phase 9（配布）と Phase 4.5 / 6.5（手動テストの修正）、Phase 10（ドキュメント）。実施順は Phase 6 が Phase 5 より先。バージョンは **0.9.0**（リリース候補）。
+
+### 最終指標（release ビルド。測定方法は各フェーズの記録を参照）
+
+| 項目 | 結果 | 目標 | 測定 |
+|---|---|---|---|
+| 常駐アイドル（トレイのみ） | Private 2.4 MB / PrivateWS 0.7 MB | ≤ 8 MB | Phase 4、`measure-memory.ps1`、起動 3 秒後 |
+| ピッカー表示中 | Private 4.6 MB / PrivateWS 3.5 MB（Phase 5 の見た目込みで 約 4.7〜7.5 MB） | ≤ 35 MB | Phase 4 / 5、実設定 3 タイル |
+| 設定画面表示中 | Private 10.2 MB / PrivateWS 9.0 MB | ≤ 35 MB | Phase 6、`-Window Settings` |
+| 100 回開閉後 | Private 3.85 MB（増加 +0.19 MB、ハンドル / GDI / USER は増加なし） | リークなし | Phase 4 |
+| 更新確認後の常駐 | 確認前 2.34 MB → 確認後 2.37 MB | 増分 < 1.5 MB | Phase 8 の E2E |
+| 起動 → ピッカー表示 | 約 54〜58 ms（`main` 到達まで 12〜18 ms） | ≤ 150 ms | Phase 3。プロセス作成時刻基準、最初のフレームではなく「HWND 取得」時点。OS のプロセス起動が重い環境では Phase 0 のように 130〜280 ms 余計にかかりうる |
+| exe サイズ | 13.99 MB（13,991,424 バイト） | － | Phase 8 以降（Phase 3 では 8.9 MB、設定画面で 12.0 MB、更新で +1.8 MB） |
+| テスト | 171 件（bs-core 93、bs-win 21、bs-app 27、E2E 22、更新 E2E 8） | 全件成功 | 本フェーズ |
+
+### 既知の制限・未解決
+- ソフトウェアレンダラのため、半透明は不透明色への近似、ホバー拡大とぼかし影は無し。
+- 未検証（手動確認が必要）: 実画面での Mica / Acrylic / MicaAlt と WindowOpacity < 1 の併用、トレイの実クリックとメニュー、ホバー、マルチモニタ / 異 DPI、ハイコントラスト、システムテーマ切替への追従、フレームなし窓のドラッグ移動、ファイル選択ダイアログ操作、Windows の「既定のアプリ」一覧への表示と既定設定後のリンク起動、実際の GitHub への更新通信（HTTPS / リダイレクト）と置換、インストーラの対話モード・Program Files への導入。
+- 設定画面は WPF 版の一部機能を省略（インポート / エクスポート、言語管理、ログビューア等。`docs/MIGRATION_FROM_WPF.md` 参照）。
+- `winget` の `License: MIT` は WPF 版に合わせた仮置き。コード署名なし（SmartScreen の警告）。
+
+### リリースまでに必要な作業（ユーザー対応）
+1. GitHub リポジトリ `Yosuke-Sh/BrowserSelectorRust` を作成し、初回 push（`DEFAULT_REPO` はこの名前を前提。変える場合は `bs_core::update::DEFAULT_REPO` と winget マニフェストを更新）。
+2. `LICENSE` を追加（README の記載とマニフェストの `License` を合わせる）。
+3. 手動確認（上記「未検証」のうち、少なくとも次）: ピッカーの見た目（Mica / ダーク）、トレイ操作、既定のブラウザとして登録 → 「既定のアプリ」で選択 → リンクを開く、インストーラの通常インストール / 上書き / アンインストール。
+4. README のスクリーンショットを撮って `docs/images/` に置く。
+5. バージョンを 1.0.0 に上げ（`Cargo.toml`、`CHANGELOG.md`、winget 用）、タグ `v1.0.0` を push して `release.yml` を実行し、生成物（zip、インストーラ、`SHA256SUMS.txt`）を確認。
+6. 実リリースに対して更新機能を確認（0.9.0 から 1.0.0 へのアプリ内更新）。
+7. `scripts/update-winget-manifest.ps1 -Version 1.0.0` でマニフェストを作り、`winget validate` → winget-pkgs へ提出。
