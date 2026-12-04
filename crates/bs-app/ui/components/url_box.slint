@@ -1,0 +1,39 @@
+import { Theme } from "../theme.slint";
+
+// Single-line editable URL field. Slint's std-widgets LineEdit is not used: it would pull in the
+// whole widget style set, and this is all we need.
+export component UrlBox inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+
+    callback edited;
+    callback accepted;
+
+    height: 36px;
+    border-radius: 6px;
+    background: Theme.input-bg;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.tile-border;
+
+    // Placeholder is a separate Text: TextInput itself has no placeholder.
+    if root.text == "": Text {
+        text: root.placeholder;
+        color: Theme.text-dim;
+        font-size: 14px;
+        x: 10px;
+        y: (root.height - self.height) / 2;
+    }
+
+    input := TextInput {
+        text <=> root.text;
+        color: Theme.text;
+        font-size: 14px;
+        single-line: true;
+        x: 10px;
+        width: root.width - 20px;
+        height: root.height;
+        vertical-alignment: center;
+        edited => { root.edited(); }
+        accepted => { root.accepted(); }
+    }
+}

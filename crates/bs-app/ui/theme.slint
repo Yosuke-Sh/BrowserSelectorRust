@@ -1,0 +1,21 @@
+// Shared colors and sizes, like a XAML ResourceDictionary.
+// A `global` is a singleton: any .slint file can read `Theme.x`, and Rust can set its `in` properties.
+// Tile colors are opaque on purpose: the software renderer composites alpha against black
+// (see PLAN.md, Phase 0), so translucent tiles would not show the Mica backdrop anyway.
+export global Theme {
+    // Set from Rust (AppSettings.ThemeMode, or the system setting).
+    in property <bool> dark: false;
+
+    out property <color> window-bg: dark ? #202020 : #f3f3f3;
+    out property <color> tile-bg: dark ? #2d2d2d : #ffffff;
+    out property <color> tile-hover: dark ? #3b3b3b : #e8eef7;
+    out property <color> tile-border: dark ? #444444 : #d6d6d6;
+    out property <color> input-bg: dark ? #2d2d2d : #ffffff;
+    out property <color> text: dark ? #ffffff : #1a1a1a;
+    out property <color> text-dim: dark ? #b4b4b4 : #5c5c5c;
+    out property <color> accent: #0078d4;
+    out property <color> error: dark ? #ff99a4 : #c42b1c;
+
+    out property <length> padding: 20px;
+    out property <length> tile-margin: 8px; // each side; bs-core layout assumes 16px in total
+}

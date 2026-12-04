@@ -1,0 +1,76 @@
+import { Theme } from "../theme.slint";
+
+// One entry of the tile grid. Rust fills a model of these (like an ObservableCollection<Browser>).
+export struct BrowserItem {
+    name: string,
+    icon: image,
+    initial: string, // first letter of the name, shown when there is no icon
+    hotkey: string,
+    is-default: bool,
+}
+
+export component BrowserTile inherits Rectangle {
+    in property <BrowserItem> item;
+    in property <bool> focused;       // keyboard focus ring
+    in property <length> icon-size: 32px;
+    in property <bool> show-name: true;
+    in property <string> default-label;
+
+    callback activated(bool /* keep window open (Ctrl) */);
+    callback moved;                   // pointer moved over the tile
+
+    border-radius: 8px;
+    background: area.has-hover ? Theme.tile-hover : Theme.tile-bg;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? Theme.accent : Theme.tile-border;
+
+    // Icon, or the first letter when the browser has no extractable icon.
+    if root.item.icon.width > 0: Image {
+        source: root.item.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        x: (root.width - self.width) / 2;
+        y: root.show-name ? (root.height - self.height) / 2 - 10px : (root.height - self.height) / 2;
+    }
+    if root.item.icon.width == 0: Text {
+        text: root.item.initial;
+        color: Theme.text-dim;
+        font-size: root.icon-size * 0.8;
+        x: (root.width - self.width) / 2;
+        y: root.show-name ? (root.height - self.height) / 2 - 10px : (root.height - self.height) / 2;
+    }
+    if root.show-name: Text {
+        text: root.item.name;
+        color: Theme.text;
+        font-size: 13px;
+        overflow: elide;
+        horizontal-alignment: center;
+        x: 6px;
+        width: root.width - 12px;
+        y: root.height - self.height - 8px;
+    }
+    Text {
+        text: root.item.hotkey;
+        color: Theme.text-dim;
+        font-size: 11px;
+        x: 8px;
+        y: 6px;
+    }
+    if root.item.is-default: Text {
+        text: root.default-label;
+        color: Theme.accent;
+        font-size: 11px;
+        x: root.width - self.width - 8px;
+        y: 6px;
+    }
+
+    area := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.move {
+                root.moved();
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.has-hover {
+                root.activated(e.modifiers.control);
+            }
+        }
+    }
+}

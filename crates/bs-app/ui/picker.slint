@@ -1,0 +1,132 @@
+import { Theme } from "theme.slint";
+import { BrowserTile, BrowserItem } from "components/browser_tile.slint";
+import { UrlBox } from "components/url_box.slint";
+
+// Rust needs these two names: the model item type and the Theme global.
+export { BrowserItem, Theme }
+
+export component Picker inherits Window {
+    // ---- inputs from Rust (the view model) ----
+    in property <[BrowserItem]> browsers;
+    in property <int> columns: 1;
+    in property <int> countdown;              // seconds left; 0 hides the badge
+    in property <string> title-text;
+    in property <string> url-placeholder;
+    in property <string> default-label;
+    in property <bool> show-url-input: true;
+    in property <bool> show-browser-name: true;
+    in property <bool> show-focus: true;
+    in property <bool> backdrop-active;       // DWM Mica/Acrylic is on: draw nothing behind the content
+    in property <length> tile-width: 120px;
+    in property <length> tile-height: 90px;
+    in property <length> icon-size: 32px;
+    in property <length> initial-width: 800px;
+    in property <length> initial-height: 600px;
+    in-out property <int> focused-index: 0;
+    in-out property <string> url;
+    in-out property <string> error-text;
+
+    // ---- events to Rust ----
+    callback launch(int /* index */, bool /* keep window open */);
+    callback key(string /* text */, bool /* ctrl */, bool /* shift */) -> bool;
+    callback activity;                        // any user interaction (cancels the countdown)
+
+    // `Window` background shows through where nothing is drawn; transparent lets Mica through.
+    background: root.backdrop-active ? transparent : Theme.window-bg;
+    no-frame: true;
+    always-on-top: true;
+    preferred-width: root.initial-width;
+    preferred-height: root.initial-height;
+    title: "BrowserSelector";
+
+    // Layout numbers shared by the grid below.
+    property <length> cell-w: root.tile-width + 2 * Theme.tile-margin;
+    property <length> cell-h: root.tile-height + 2 * Theme.tile-margin;
+    property <length> grid-y: root.show-url-input ? 112px : 68px;
+
+    // Mouse movement anywhere (tiles report their own, see BrowserTile.moved).
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.move { root.activity(); }
+        }
+    }
+
+    // FocusScope receives the key events (the tiles are drawn, not real focusable controls).
+    scope := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            root.activity();
+            if root.key(e.text, e.modifiers.control, e.modifiers.shift) {
+                scope.focus(); // a handled key may have come from the URL box
+                accept
+            } else {
+                reject
+            }
+        }
+
+        Text {
+            text: root.title-text;
+            color: Theme.text;
+            font-size: 18px;
+            x: Theme.padding;
+            y: 20px;
+            width: root.width - 2 * Theme.padding - 40px;
+            overflow: elide;
+        }
+
+        // Countdown badge (right of the title): seconds until the default browser launches.
+        // Sits below y=30px, where the system caption buttons (DWM) may be drawn.
+        if root.countdown > 0: Rectangle {
+            x: root.width - self.width - Theme.padding;
+            y: 28px;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.accent;
+            Text {
+                text: root.countdown;
+                color: white;
+                font-size: 14px;
+                font-weight: 700;
+            }
+        }
+
+        if root.show-url-input: UrlBox {
+            x: Theme.padding;
+            y: 60px;
+            width: root.width - 2 * Theme.padding;
+            text <=> root.url;
+            placeholder: root.url-placeholder;
+            edited => { root.activity(); root.error-text = ""; }
+            accepted => { root.launch(root.focused-index, false); }
+        }
+
+        // Wrap-style grid: position = (column, row) computed from the index.
+        for item[i] in root.browsers: BrowserTile {
+            x: (root.width - root.columns * root.cell-w) / 2 + Math.mod(i, root.columns) * root.cell-w + Theme.tile-margin;
+            y: root.grid-y + Math.floor(i / root.columns) * root.cell-h + Theme.tile-margin;
+            width: root.tile-width;
+            height: root.tile-height;
+            item: item;
+            focused: root.show-focus && root.focused-index == i;
+            icon-size: root.icon-size;
+            show-name: root.show-browser-name;
+            default-label: root.default-label;
+            moved => { root.activity(); }
+            activated(keep-open) => {
+                root.focused-index = i;
+                root.launch(i, keep-open);
+            }
+        }
+
+        if root.error-text != "": Text {
+            text: root.error-text;
+            color: Theme.error;
+            font-size: 13px;
+            wrap: word-wrap;
+            x: Theme.padding;
+            width: root.width - 2 * Theme.padding;
+            y: root.height - self.height - 14px;
+        }
+    }
+}

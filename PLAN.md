@@ -344,3 +344,47 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 
 ### 未検証
 - `default_apps::open`（設定アプリが開くため自動テスト・手動とも未実行）、`dwm::apply` の実ウィンドウへの適用（無効 HWND での失敗のみテスト。spike で適用自体は検証済み）、`ExtractIconExW` の高DPI時サイズ、非 DPI 対応プロセスでの `monitor::scale`（manifest 無しの example では 1.0 が返った。bs-app で PerMonitorV2 manifest を付けてから再確認）。
+
+
+## Phase 3 結果
+
+実施日: 2026-12-04 / `cargo fmt --check`, `clippy --workspace --all-targets -D warnings`, `cargo test --workspace` すべて成功（bs-core 60 + bs-win 18 + bs-app 16テスト）。Slint 1.19.1（`default-features=false`, `compat-1-18`, `std`, `backend-winit`, `renderer-software`, `raw-window-handle-06`）。追加依存は `log`, `uuid`, `raw-window-handle`, build 側 `slint-build` / `winresource` のみ。実行ファイル名は `browser-selector.exe`。
+
+### 実装内容（`crates/bs-app`）
+- `build.rs`: slint-build + winresource（`assets/icons/app.ico` = 旧版の 256px アイコン、`app.manifest` = PerMonitorV2 + Common Controls v6 + asInvoker）。
+- `ui/theme.slint`（`global Theme`: ライト/ダークの不透明色、寸法）、`ui/components/browser_tile.slint`（`BrowserItem` struct + タイル）、`ui/components/url_box.slint`（TextInput ベースの URL 欄。std-widgets は不使用）、`ui/picker.slint`（ウィンドウ本体。タイルは列数から x/y を計算する自前グリッド）。
+- `src/app.rs`: 起動フロー。`decide()`（純粋関数、5テスト）が `Help / Version / Nothing / Direct(id) / Picker{focus, delay}` を返す。`launch_browser()` が起動 + `UseCount`/`LastUsed` 更新 + browsers.json 保存。初回は `import_legacy`、browsers.json が無い/空なら bs-win で検出して保存（壊れたファイルは上書きしない）。
+- `src/picker.rs`: ウィンドウ配線。`key_action()`（キー → 動作、純粋関数）、`Countdown`（`CountdownController` の移植）、`Session`（コールバックの状態）。モニタ中央配置（物理px）、AlwaysOnTop、Mica 等は HWND 確定後に `bs_win::dwm::apply`。
+- `src/logging.rs`（`log` ファサードのファイルロガー。`%APPDATA%\BrowserSelectorRust\logs\BrowserSelector_yyyyMMdd.log`、EnableLogging/LogLevel 反映）、`src/time.rs`（chrono なしの UTC 日時整形）。
+- bs-win に追加: `message_box`（`--help`/`--version`/致命エラー用）、`memory::ms_since_process_start()`（`GetProcessTimes`）。unsafe は bs-win 内のみ。
+- キー操作: Esc=閉じる、Enter/Space=フォーカス中を起動、矢印/Tab/Shift+Tab=移動（bs-core `layout::move_index`）、`1-9,A-Z`（位置バッジ）または `Browser.Hotkey`=起動、Ctrl+Enter / Ctrl+クリック=起動後も閉じない、Ctrl+, はログのみ（"settings not yet implemented"）。
+- カウントダウン: `-d` または `DefaultDelay` 秒（URL がある時のみ）。右上に残り秒バッジ。キー入力・マウス移動で中止。IsDefault のブラウザ（無ければ先頭）を起動。
+- `--debug-mem` / 環境変数 `BS_DEBUG_MEM`: main 先頭 / picker 表示後 / 終了前に `bs_win::memory::current()` をログ（このフラグ時はログを強制有効）。
+
+### ゲート計測（release, lto/strip/panic=abort, exe 8.9 MB）
+| 項目 | 結果 |
+|---|---|
+| 起動 → ピッカー表示（プロセス作成時刻基準） | 約 54〜58 ms（冷/温の区別なく 5 回とも 53〜58 ms。`main` 到達まで 12〜18 ms） |
+| ピッカー表示中メモリ（実設定: 491x300, Chrome/Edge/Brave の3タイル, 実アイコン） | Private 4.4 MB / PrivateWS 3.7 MB / WorkingSet 20 MB |
+| 同（既定 800x600, 1タイル） | Private 7.2 MB / PrivateWS 6.5 MB / WorkingSet 23 MB |
+| 目標 ≤ 35 MB | 大幅にクリア |
+
+計測方法: 「表示」= `show()` 後に 0ms の `slint::Timer::single_shot` を再試行しつつ回し、ネイティブ HWND が取れた時点（その直後に DWM 適用）で `ms_since_process_start()` をログ。最初のフレーム描画そのものではない近似（software レンダラに RenderingNotifier が無いため。通常は直後の同一ループ内で描画される）。冷起動は OS のファイルキャッシュを落とせないため「ビルド直後の初回起動」と区別できておらず、Phase 0 で見た 130〜280 ms のプロセス起動オーバーヘッドは今回の環境では出なかった（Defender の状態に依存すると思われる）。メモリは外部から `Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate`（4 秒後）と `Get-Process`。
+
+### 動作確認
+- 一時 `APPDATA`（Edge のみ IsDefault の設定）で実施: `-d 3 URL` → 3 秒後に Edge 起動して終了（UseCount/LastUsed 更新を確認）。`-b <Edge GUID> URL`（97 ms で終了、Edge 起動）、`--silent URL`（Edge 起動）、Enter / `1` キー（`PostMessage` で WM_KEYDOWN を送信）で起動して終了、Esc で終了。`-v` は MessageBox 表示（閉じて終了）。開いた Edge ウィンドウは閉じた。
+- `PrintWindow(PW_RENDERFULLCONTENT)`（DPI aware 化が必要）でレイアウトを PNG 化して目視確認できた（ライトテーマ、Mica 背景、タイル3つ、フォーカス枠、Default/ホットキーバッジ、カウントダウンバッジ）。
+
+### 差異・省略（C# との違い）
+- `--auto-launch` は C# 通り「delay=0 を設定する」だけ（= カウントダウン無効でピッカー表示）。名前から期待される即時自動起動にはならない C# の癖をそのまま移植。
+- `-b` は URL がある場合は直接起動して終了（C# は選択するだけ）。URL なしならそのタイルを初期フォーカス。ルール一致 + `CloseAfterUrlRuleMatch` 無効の場合は、C# の「起動してウィンドウ維持」ではなく一致タイルを初期フォーカスにするだけ。
+- 優先順位: `--help` → `--version` → `--silent` → URL ルール一致 → `-b` → ピッカー。URL は `add_protocol_if_needed` を通す。`--silent` は URL がなければ何もしない。
+- ピッカー起動後の「起動後に閉じる」は `CloseAfterUrlRuleMatch` の値を使用（C# の `CloseAfterLaunch` チェックボックスは UI なし）。
+- ログ: `LogOutputFolder` は無視（旧版の設定を取り込むと WPF 版のログフォルダを指すため）。時刻は UTC。保持日数・サイズによるローテーションは未実装。
+- タイトルバー/ウィンドウ移動、VisualSettings の色・グラデーション・立体表現・フォーカス色は未対応（Phase 5）。使っているのは初期サイズ、ボタン寸法、アイコンサイズ×倍率、名前表示、URL 欄表示、フォーカス枠表示のみ。`WindowOpacity` / `ShowTitleBar` も未対応。
+- タイルのスクロールなし（収まらない分は見切れる）。カウントダウンの表示は数字のみ（ロケールキーが無いため文言なし）。単一インスタンス・トレイ・IPC は Phase 4。
+
+### 未検証 / 注意
+- 実画面での目視（Mica の見た目）は不可。PrintWindow の画像上、フレームなしウィンドウの右上に最小化/最大化/閉じるのシステムキャプションボタンが描かれていた（`no-frame` + `DwmExtendFrameIntoClientArea` の副作用とみられる。実機での挙動と操作可否は未確認。バッジはそれを避けて配置）。
+- マルチモニター / 異DPI 間の配置、ハイコントラスト、Ctrl+クリック、ホバー時の見た目は未確認。キーボード入力は SendKeys が使えず `PostMessage` で代替したため、実フォーカス状態（`SetForegroundWindow` 相当の前面化）は未検証。
+- 計測は 150% スケールの1台構成のみ。ブラウザ数が多い場合のアイコン抽出時間は未計測。

@@ -5,6 +5,7 @@ pub mod dwm;
 pub mod icon;
 pub mod launch;
 pub mod memory;
+pub mod message_box;
 pub mod monitor;
 pub mod protocol;
 mod reg;

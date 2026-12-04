@@ -1,9 +1,11 @@
 //! Process memory measurement (PrivateUsage / WorkingSet) and working-set trimming.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, K32EmptyWorkingSet, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
-use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
 /// Memory counters of this process, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,9 +49,41 @@ pub fn trim() {
     }
 }
 
+/// Milliseconds since this process was created by the OS (includes loader time before `main`).
+pub fn ms_since_process_start() -> Option<f64> {
+    let (mut created, mut exit, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: all out-pointers are valid locals; the pseudo handle is always valid.
+    unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    }
+    .ok()?;
+    let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    // FILETIME counts 100 ns ticks since 1601; the Unix epoch is 11_644_473_600 s later.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let now_ticks = (now.as_nanos() / 100) as u64 + 116_444_736_000_000_000;
+    Some(now_ticks.saturating_sub(created) as f64 / 10_000.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_age_is_small_and_positive() {
+        let age = ms_since_process_start().unwrap();
+        assert!((0.0..600_000.0).contains(&age), "{age}");
+    }
 
     #[test]
     fn current_is_nonzero_and_trim_runs() {
