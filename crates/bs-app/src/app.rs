@@ -1,16 +1,22 @@
-//! Startup flow (port of `App.xaml.cs`): CLI -> settings -> rules -> direct launch or picker.
+//! Startup flow (port of `App.xaml.cs`): CLI -> single instance -> settings -> rules -> direct
+//! launch or picker, and the resident lifecycle (tray, picker opened and dropped per request).
 
-use crate::{logging, picker, time};
+use crate::picker::{self, Picker, Tray};
+use crate::{ipc, logging, time, tray};
 use bs_core::cli::{self, Options};
 use bs_core::i18n::I18n;
 use bs_core::model::{AppSettings, Browser, LogSettings, UrlRule, VisualSettings};
 use bs_core::settings_store::SettingsStore;
 use bs_core::{rules, url};
 use bs_win::message_box;
+use bs_win::single_instance::{self, Instance};
+use slint::ComponentHandle;
+use std::cell::{OnceCell, RefCell};
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
 use uuid::Uuid;
 
 const APP_NAME: &str = "BrowserSelector";
@@ -144,16 +150,163 @@ fn load_or_detect_browsers(store: &SettingsStore) -> Vec<Browser> {
     }
 }
 
+/// Settings as they are on disk right now. Re-read for every launch request, so edits made
+/// while the process is resident apply without a restart.
+struct Loaded {
+    app: AppSettings,
+    rules: Vec<UrlRule>,
+    browsers: Vec<Browser>,
+    visual: VisualSettings,
+    i18n: I18n,
+}
+
+fn load_all(store: &SettingsStore) -> Loaded {
+    let app = store.load::<AppSettings>().unwrap_or_else(|e| {
+        log::warn!("appsettings.json: {e}");
+        AppSettings::default()
+    });
+    Loaded {
+        rules: store.load().unwrap_or_else(|e| {
+            log::warn!("urlrules.json: {e}");
+            Vec::new()
+        }),
+        browsers: load_or_detect_browsers(store),
+        visual: store.load().unwrap_or_else(|e| {
+            log::warn!("visualsettings.json: {e}");
+            VisualSettings::default()
+        }),
+        i18n: I18n::new(&app.language),
+        app,
+    }
+}
+
+/// The running process: what is on screen and whether it stays alive without a picker.
+/// Lives on the UI thread only (see `with_app`).
+struct App {
+    dir: PathBuf,
+    debug_mem: bool,
+    /// `AlwaysResidentInTray` at startup.
+    resident: bool,
+    picker: RefCell<Option<Picker>>,
+    tray: RefCell<Option<Tray>>,
+}
+
+thread_local! {
+    static APP: OnceCell<Rc<App>> = const { OnceCell::new() };
+}
+
+/// Runs `f` with the app if this is the UI thread and it is set up.
+fn with_app(f: impl FnOnce(&App)) {
+    if let Some(app) = APP.with(|a| a.get().cloned()) {
+        f(&app);
+    }
+}
+
+/// Asks the UI thread to close (drop) the picker. Safe to call from the picker's own callbacks.
+pub fn request_close() {
+    let _ = slint::invoke_from_event_loop(|| with_app(App::close_picker));
+}
+
+/// Tray "open": the picker without a URL.
+pub fn open_from_tray() {
+    with_app(|app| {
+        app.launch(cli::parse(std::iter::empty::<OsString>()));
+    });
+}
+
+impl App {
+    fn store(&self) -> SettingsStore {
+        SettingsStore::new(&self.dir)
+    }
+
+    /// One launch request: the first command line and every forwarded one take this path.
+    /// Returns false if something failed (already reported to the user).
+    fn launch(&self, opts: Options) -> bool {
+        let loaded = load_all(&self.store());
+        let startup = decide(&opts, &loaded.app, &loaded.rules, &loaded.browsers);
+        log::info!("startup decision: {startup:?}");
+        match startup {
+            // Help and version are answered before any instance logic.
+            Startup::Help | Startup::Version | Startup::Nothing => true,
+            Startup::Direct(id) => self.launch_direct(id, &opts, loaded),
+            Startup::Picker { focus, delay } => {
+                // A picker that is already open is replaced: new URL, fresh countdown, on top.
+                self.close_picker_window();
+                let result = picker::open(picker::Config {
+                    store: self.store(),
+                    browsers: loaded.browsers,
+                    i18n: loaded.i18n,
+                    app: loaded.app,
+                    visual: loaded.visual,
+                    url: opts.url.unwrap_or_default(),
+                    focus,
+                    delay,
+                    debug_mem: self.debug_mem,
+                });
+                match result {
+                    Ok(ui) => {
+                        *self.picker.borrow_mut() = Some(ui);
+                        true
+                    }
+                    Err(e) => {
+                        log::error!("picker failed: {e}");
+                        message_box::error(APP_NAME, &e.to_string());
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    fn launch_direct(&self, id: Uuid, opts: &Options, loaded: Loaded) -> bool {
+        let mut browsers = loaded.browsers;
+        let url = url::add_protocol_if_needed(opts.url.as_deref().unwrap_or_default());
+        let result = browsers
+            .iter()
+            .position(|b| b.id == id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "browser not found"))
+            .and_then(|i| launch_browser(&self.store(), &mut browsers, i, &url));
+        log_mem(self.debug_mem, "after direct launch");
+        if let Err(e) = result {
+            log::error!("launch failed: {e}");
+            message_box::error(
+                loaded.i18n.get("MessageBox.Error"),
+                &loaded.i18n.format("Log.BrowserLaunchError", &[&e]),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Drops the picker (if any); everything it held is freed with it.
+    fn close_picker_window(&self) {
+        if let Some(ui) = self.picker.borrow_mut().take() {
+            let _ = ui.hide();
+        }
+    }
+
+    /// Picker closed: free it, give the pages back, and either stay in the tray or finish.
+    fn close_picker(&self) {
+        self.close_picker_window();
+        bs_win::memory::trim();
+        log_mem(self.debug_mem, "picker closed + trim");
+        if !self.resident {
+            let _ = slint::quit_event_loop();
+        }
+    }
+}
+
 pub fn run() -> ExitCode {
     let started = bs_win::memory::ms_since_process_start().unwrap_or_default();
+    let args: Vec<OsString> = std::env::args_os()
+        .skip(1)
+        .filter(|a| a != DEBUG_MEM_FLAG)
+        .collect();
     let debug_mem =
         std::env::var_os("BS_DEBUG_MEM").is_some() || std::env::args().any(|a| a == DEBUG_MEM_FLAG);
-    let args = std::env::args_os()
-        .skip(1)
-        .filter(|a| a != &OsString::from(DEBUG_MEM_FLAG));
-    let opts = cli::parse(args);
+    let opts = cli::parse(args.iter());
 
-    // No settings needed for these two.
+    // No settings and no instance logic needed for these two.
     if opts.show_help {
         message_box::info(APP_NAME, cli::HELP_TEXT);
         return ExitCode::SUCCESS;
@@ -163,19 +316,45 @@ pub fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // Fast path: a second process hands its command line over and leaves, before anything
+    // heavy (Slint, settings) is initialised. The handler only runs in the primary.
+    let instance = single_instance::acquire(|message| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(|app| {
+                app.launch(cli::parse(ipc::decode(&message)));
+            });
+        });
+    });
+    let _primary = match instance {
+        Ok(Instance::Secondary(second)) => {
+            return match second.send(&ipc::encode(&args)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    message_box::error(
+                        APP_NAME,
+                        &format!("Could not reach the running instance: {e}"),
+                    );
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Ok(Instance::Primary(p)) => Some(p),
+        // Without the slot we still work, just not as a single instance.
+        Err(_) => None,
+    };
+
     let appdata = appdata();
     let store = SettingsStore::new(appdata.join("BrowserSelectorRust"));
     let imported = bs_core::settings_store::import_legacy(&appdata.join(APP_NAME), store.dir());
-
-    let app_loaded = store.load::<AppSettings>();
-    let log_loaded = store.load::<LogSettings>();
+    let app_settings = store.load::<AppSettings>();
+    let log_settings = store.load::<LogSettings>();
     logging::init(
-        app_loaded.as_ref().unwrap_or(&AppSettings::default()),
-        log_loaded.as_ref().unwrap_or(&LogSettings::default()),
+        app_settings.as_ref().unwrap_or(&AppSettings::default()),
+        log_settings.as_ref().unwrap_or(&LogSettings::default()),
         &store.dir().join("logs"),
         debug_mem,
     );
-    log::info!("start: {:?}", opts);
+    log::info!("start: {opts:?}");
     log::info!("process was created {started:.0} ms before main");
     log_mem(debug_mem, "main start");
     match imported {
@@ -183,68 +362,50 @@ pub fn run() -> ExitCode {
         Ok(n) => log::info!("imported {n} settings files from the WPF version"),
         Err(e) => log::warn!("legacy import failed: {e}"),
     }
-    let app_settings = app_loaded.unwrap_or_else(|e| {
+    if _primary.is_none() {
+        log::warn!("single instance slot unavailable; running unshared");
+    }
+    let app_settings = app_settings.unwrap_or_else(|e| {
         log::warn!("appsettings.json: {e}");
         AppSettings::default()
     });
 
-    let rules: Vec<UrlRule> = store.load().unwrap_or_else(|e| {
-        log::warn!("urlrules.json: {e}");
-        Vec::new()
+    let app = Rc::new(App {
+        dir: store.dir().to_path_buf(),
+        debug_mem,
+        resident: app_settings.always_resident_in_tray,
+        picker: RefCell::new(None),
+        tray: RefCell::new(None),
     });
-    let browsers = load_or_detect_browsers(&store);
-    let i18n = I18n::new(&app_settings.language);
+    APP.with(|a| a.set(app.clone()).ok());
 
-    let startup = decide(&opts, &app_settings, &rules, &browsers);
-    log::info!("startup decision: {startup:?}");
-    match startup {
-        Startup::Help | Startup::Version | Startup::Nothing => ExitCode::SUCCESS,
-        Startup::Direct(id) => {
-            let mut browsers = browsers;
-            let url = url::add_protocol_if_needed(opts.url.as_deref().unwrap_or_default());
-            let result = browsers
-                .iter()
-                .position(|b| b.id == id)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "browser not found"))
-                .and_then(|i| launch_browser(&store, &mut browsers, i, &url));
-            log_mem(debug_mem, "before exit");
-            match result {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    log::error!("launch failed: {e}");
-                    message_box::error(
-                        i18n.get("MessageBox.Error"),
-                        &i18n.format("Log.BrowserLaunchError", &[&e]),
-                    );
-                    ExitCode::FAILURE
-                }
-            }
+    if app.resident {
+        match tray::create(&I18n::new(&app_settings.language)) {
+            Ok(t) => *app.tray.borrow_mut() = Some(t),
+            Err(e) => log::warn!("tray icon unavailable: {e}"),
         }
-        Startup::Picker { focus, delay } => {
-            let visual = store.load::<VisualSettings>().unwrap_or_else(|e| {
-                log::warn!("visualsettings.json: {e}");
-                VisualSettings::default()
-            });
-            let result = picker::run(picker::Config {
-                store,
-                browsers,
-                i18n,
-                app: app_settings,
-                visual,
-                url: opts.url.unwrap_or_default(),
-                focus,
-                delay,
-                debug_mem,
-            });
-            log_mem(debug_mem, "before exit");
-            match result {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    log::error!("picker failed: {e}");
-                    message_box::error(APP_NAME, &e.to_string());
-                    ExitCode::FAILURE
-                }
-            }
+    }
+
+    let ok = app.launch(opts);
+    // Not resident and nothing on screen (direct launch, `--silent`, error): done.
+    let done = !app.resident && app.picker.borrow().is_none();
+    let mut loop_result = Ok(());
+    if app.resident && app.picker.borrow().is_none() {
+        bs_win::memory::trim(); // sitting in the tray: start-up garbage out of the working set
+    }
+    if !done {
+        loop_result = slint::run_event_loop_until_quit();
+    }
+    // Remove the tray icon and the picker before the instance slot is released.
+    app.tray.borrow_mut().take();
+    app.close_picker_window();
+    log_mem(debug_mem, "before exit");
+    match loop_result {
+        Ok(()) if ok => ExitCode::SUCCESS,
+        Ok(()) => ExitCode::FAILURE,
+        Err(e) => {
+            log::error!("event loop failed: {e}");
+            ExitCode::FAILURE
         }
     }
 }

@@ -20,6 +20,7 @@ use windows::Win32::Foundation::{
     HANDLE,
 };
 use windows::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+use windows::Win32::System::IO::CancelSynchronousIo;
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -128,6 +129,9 @@ fn serve(pipe: File, stop: &AtomicBool, mut on_message: impl FnMut(String)) {
         let mut buf = Vec::new();
         // A client that vanishes mid-message just yields a short/empty read.
         let _ = (&pipe).take(MAX_MESSAGE).read_to_end(&mut buf);
+        if stop.load(Ordering::Acquire) {
+            break; // the read was cancelled by `Primary::drop`; not a real message
+        }
         on_message(String::from_utf8_lossy(&buf).into_owned());
         // SAFETY: as above.
         let _ = unsafe { DisconnectNamedPipe(handle) };
@@ -160,11 +164,22 @@ impl Secondary {
 impl Drop for Primary {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        // Wake the server out of ConnectNamedPipe with an empty connection.
-        // shortcut: join() can hang if a client connected and never writes/closes; fine at exit.
-        let _ = connect(&self.pipe_path);
-        if let Some(t) = self.server.take() {
-            let _ = t.join();
+        let Some(server) = self.server.take() else {
+            return;
+        };
+        // The server may sit in ConnectNamedPipe (wake it with an empty connection) or in a
+        // read from a client that never writes (cancel that read). Repeat until it has noticed
+        // `stop`; give up after a second so exit can never hang.
+        let handle = HANDLE(server.as_raw_handle());
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !server.is_finished() && Instant::now() < deadline {
+            // SAFETY: `handle` belongs to the server thread, which we have not joined yet.
+            let _ = unsafe { CancelSynchronousIo(handle) };
+            let _ = OpenOptions::new().write(true).open(&self.pipe_path);
+            thread::sleep(Duration::from_millis(10));
+        }
+        if server.is_finished() {
+            let _ = server.join();
         }
     }
 }
@@ -197,7 +212,16 @@ mod tests {
             assert_eq!(&rx.recv_timeout(Duration::from_secs(3)).unwrap(), m);
         }
 
+        // A client that connects and never writes must not block the shutdown.
+        let hung = OpenOptions::new()
+            .write(true)
+            .open(&second.pipe_path)
+            .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let t = Instant::now();
         drop(primary); // stops the server and frees the names
+        assert!(t.elapsed() < Duration::from_secs(2));
+        drop(hung);
         assert!(second.send("late").is_err());
         let again = acquire_named(&name, |_| {}).unwrap();
         assert!(matches!(again, Instance::Primary(_)));

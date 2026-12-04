@@ -220,9 +220,7 @@ impl Session {
         };
         let hotkeys: Vec<&str> = hotkeys.iter().map(String::as_str).collect();
         match key_action(text, ctrl, shift, focused, &hotkeys) {
-            KeyAction::Close => {
-                let _ = slint::quit_event_loop();
-            }
+            KeyAction::Close => app::request_close(),
             KeyAction::Launch { slot, keep_open } => self.launch(slot, keep_open),
             KeyAction::Move(dir) => {
                 if let Some(i) = move_index(focused, self.visible.len(), self.columns, dir) {
@@ -250,9 +248,7 @@ impl Session {
         }
         let result = app::launch_browser(&self.store, &mut self.browsers.borrow_mut(), index, &url);
         match result {
-            Ok(()) if self.close_after_launch && !keep_open => {
-                let _ = slint::quit_event_loop();
-            }
+            Ok(()) if self.close_after_launch && !keep_open => app::request_close(),
             Ok(()) => ui.set_error_text("".into()),
             Err(e) => {
                 self.on_activity();
@@ -335,8 +331,11 @@ fn finish_show(ui: slint::Weak<Picker>, b: Backdrop, tries: u32) {
     });
 }
 
-/// Builds the window, runs the event loop until the picker closes.
-pub fn run(cfg: Config) -> Result<(), slint::PlatformError> {
+/// Builds and shows the window. The caller owns the returned handle: dropping it destroys the
+/// window (and with it the icons, the session and its timers). Closing is requested through
+/// `app::request_close`, never done here, because a component must not be dropped from inside
+/// its own callback.
+pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     let Config {
         store,
         browsers,
@@ -447,6 +446,10 @@ pub fn run(cfg: Config) -> Result<(), slint::PlatformError> {
     } else {
         BackdropMode::Opaque
     };
+    ui.window().on_close_requested(|| {
+        app::request_close();
+        slint::CloseRequestResponse::KeepWindowShown
+    });
     ui.show()?;
     finish_show(
         ui.as_weak(),
@@ -458,9 +461,7 @@ pub fn run(cfg: Config) -> Result<(), slint::PlatformError> {
         },
         0,
     );
-    slint::run_event_loop()?;
-    ui.hide()?;
-    Ok(())
+    Ok(ui)
 }
 
 #[cfg(test)]

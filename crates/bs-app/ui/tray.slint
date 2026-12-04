@@ -1,0 +1,26 @@
+// Tray icon + context menu. The strings come from Rust (localized); the icon is set from Rust
+// too (extracted from the exe's own resources), so no image file is embedded here.
+export component Tray inherits SystemTrayIcon {
+    in property <image> tray-icon;
+    in property <string> tray-tooltip;
+    in property <string> open-text;
+    in property <string> settings-text;
+    in property <string> exit-text;
+
+    callback open();
+    callback settings();
+    callback exit();
+
+    icon: root.tray-icon;
+    tooltip: root.tray-tooltip;
+
+    // Left click opens the picker (the WPF app used double-click; Slint reports clicks only).
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem { title: root.open-text; activated => { root.open(); } }
+        MenuItem { title: root.settings-text; enabled: false; activated => { root.settings(); } }
+        MenuSeparator { }
+        MenuItem { title: root.exit-text; activated => { root.exit(); } }
+    }
+}

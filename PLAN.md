@@ -388,3 +388,54 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 - 実画面での目視（Mica の見た目）は不可。PrintWindow の画像上、フレームなしウィンドウの右上に最小化/最大化/閉じるのシステムキャプションボタンが描かれていた（`no-frame` + `DwmExtendFrameIntoClientArea` の副作用とみられる。実機での挙動と操作可否は未確認。バッジはそれを避けて配置）。
 - マルチモニター / 異DPI 間の配置、ハイコントラスト、Ctrl+クリック、ホバー時の見た目は未確認。キーボード入力は SendKeys が使えず `PostMessage` で代替したため、実フォーカス状態（`SetForegroundWindow` 相当の前面化）は未検証。
 - 計測は 150% スケールの1台構成のみ。ブラウザ数が多い場合のアイコン抽出時間は未計測。
+
+
+## Phase 4 結果
+
+実施日: 2026-12-05 / `cargo fmt --check`, `clippy --workspace --all-targets -D warnings`, `cargo test --workspace` すべて成功（bs-core 60 + bs-win 18 + bs-app 19テスト）。
+
+### トレイ実装の比較と選定
+
+| 項目 | Slint 1.19 `SystemTrayIcon`（`system-tray` feature） | `tray-icon` 0.28（Phase 0 スパイク） |
+|---|---|---|
+| 追加クレート数 | **0**（`cargo tree` 330 → 330。Windows では既存の `windows` を使い `Shell_NotifyIconW` を直接呼ぶ。`ksni` 等は unix 専用） | 約10（tray-icon, muda ×2版, crossbeam-channel/-utils, keyboard-types, png など。スパイクのツリーは 319 で Slint 側と別構成） |
+| アイドル Private | 2.2〜2.4 MB（実アプリ。パイプスレッド込み） | 2.1 MB（スパイク。パイプなし） |
+| exe サイズ | 8.51 MB（release） | 未計測（依存が増える分、同等以上） |
+| メニュー | `.slint` に宣言（`Menu`/`MenuItem`、プロパティ参照でローカライズ文字列を反映） | muda の API |
+| クリック | `clicked`（左クリック、シングルのみ）。ダブルクリックのイベントは無い | 左/右/ダブルクリックを取得可 |
+| ライフタイム | コンポーネントを drop すればアイコン削除 | 同様 |
+
+**採用: Slint 内蔵**。依存ゼロ増・メモリ差なし・イベントも Slint のループ上で完結（チャネルのポーリング不要）。トレードオフはダブルクリック不可で、**左クリック1回でピッカーを開く**（C# はダブルクリック）。アイコン画像・ツールチップ・文言は Rust から `in property` で渡す（アイコンは exe 自身のリソースから `bs_win::icon::extract(exe, 0)` で取得するので画像ファイルを埋め込まない）。
+
+### 実装内容（`crates/bs-app`, `crates/bs-win`）
+- `src/ipc.rs`: コマンドライン転送のエンコード/デコード（引数を NUL 区切りで連結。空メッセージ＝引数なし）。単体テスト3件。
+- `src/app.rs`: 起動フローを `App`（UIスレッドの `thread_local` に保持）に再構成。流れは「help/version → `single_instance::acquire` → 2つ目なら全引数を転送して即終了（Slint・設定読込の前）→ 1つ目ならログ/設定 → トレイ作成（`AlwaysResidentInTray` 時）→ `App::launch`」。`launch` は最初の起動も転送されたメッセージも同じ経路（`decide` → 直接起動 / ピッカー）で、**呼ばれるたびに全設定ファイルを読み直す**（設定の外部編集が再起動なしで反映）。ピッカーが既に開いている場合は閉じて新しい引数で開き直す（URL差し替え + 前面化相当）。
+- `src/picker.rs`: `run`（イベントループを回す）を `open`（ウィンドウを作って `Picker` ハンドルを返す）に変更。閉じる操作（Esc / 起動後 / ✕）は `app::request_close()` 経由で `invoke_from_event_loop` に回し、コールバックの外で `Picker` を **drop**（hide ではない）→ `bs_win::memory::trim()`。非常駐なら続けて `quit_event_loop`。
+- `src/tray.rs` + `ui/tray.slint`: メニューは 表示(`TrayMenu.Show`) / 設定（無効化。押されたら「not yet implemented」をログ。Phase 6 で有効化）/ 終了。左クリック = 表示。終了で `quit_event_loop` → トレイ・ピッカーを破棄 → 単一インスタンス枠（Mutex/パイプ）を解放して終了。
+- 常駐の規則: `AlwaysResidentInTray=true` ならピッカー閉鎖後も `run_event_loop_until_quit` で生存。引数なしの起動はピッカーを表示（C# と同じ。常駐のみで開始したいときは `--silent`、URLなしなので何もせずトレイに待機）。`false` なら従来どおり1回で終了（ただしピッカー表示中は単一インスタンス枠を持つので、後続の起動は転送される）。ダイレクト起動で終わる場合は Slint のイベントループを始めずに終了。
+- `bs-win::single_instance`: Primary の drop が、接続したまま書込まないクライアントでハングする問題を修正。`stop` を立てたあと、サーバスレッドが終わるまで（最大1秒）`CancelSynchronousIo` + ダミー接続を繰り返す。読取がキャンセルされた場合は偽メッセージとして処理しない。回帰テスト（接続だけして書かないクライアントがいても drop が2秒未満）を追加。
+- `scripts/measure-memory.ps1`: 一時 APPDATA（実設定のコピー + `AlwaysResidentInTray=true`, `DefaultDelay=0`, URLルール空）で release exe を `--silent` 起動 → アイドル → N 回（既定100）「別プロセスで URL 転送 → ピッカー出現待ち → `WM_CLOSE`」を繰り返し、Private / PrivateWS / WorkingSet / ハンドル / GDI / USER / スレッド数を表示（10回ごと）。Enter は押さず、ルールは空なのでブラウザは起動しない。ピッカーは「タイトルが BrowserSelector の可視トップレベルウィンドウ」で識別（`Process.MainWindowHandle` は winit の隠しウィンドウを返すため不可）。
+
+### ゲート計測（release、本スクリプトで実測、100サイクル）
+| 状態 | Private | PrivateWS | WorkingSet | ハンドル | GDI | USER | スレッド |
+|---|---|---|---|---|---|---|---|
+| アイドル（起動3秒後、トレイのみ） | **2.4 MB** | 0.7 MB | 3.5 MB | 154 | 7 | 6 | 5 |
+| ピッカー表示中 | 4.6 MB | 3.5 MB | 15.6 MB | 220 | 17 | 19 | 9 |
+| 閉鎖 + トリム後（1回目） | 3.4 MB | 0.8 MB | 3.1 MB | 218 | 13 | 15 | 9 |
+| 100回開閉後 | 3.85 MB | 0.8 MB | 2.9 MB | 218 | 13 | 15 | 9 |
+
+- **アイドル Private ≤ 8 MB: 達成（2.4 MB）**。
+- **100回開閉でリークなし: 達成**。サイクル10 → 100 で Private +0.19 MB（30回目以降は 3.85 MB で完全に横ばい）、ハンドル/GDI/USER は 218/13/15 で完全に一定（0増）。
+- 1回目の開閉後にアイドルより増える分（Private +1.0 MB、ハンドル +64、GDI +6、USER +9、スレッド +4）は winit/Slint の初回初期化で、以降は増えない（常駐分として許容）。
+- 非常駐で2つ目を起動: 転送クライアントは約24 ms で終了、ピッカーは新URLで開き直り、閉じるとプロセスが終了することを確認。
+
+### C# との差異・省略
+- トレイ: 左クリック1回で開く（C# はダブルクリック）。C# はピッカーが出ている間はトレイに何もなく、✕でトレイに「格納」する方式。本実装はトレイを常駐中ずっと表示し、✕ = ピッカーを破棄。メニューの「既定ブラウザで開く」は省略（YAGNI。必要なら Phase 6/7 で）。
+- 転送されたURLはC#では既存ウィンドウのURL欄を差し替えるだけだが、本実装は「新規起動と同じ判定」（ルール一致なら直接起動、`-b`、`--silent` 等）を行い、ピッカーは開き直す。
+- `AlwaysResidentInTray` は起動時の値で固定（常駐中に設定ファイルで変えても反映は再起動後。Phase 6 の設定画面で扱う）。トレイの言語も起動時の `Language`。
+- C# の転送は先頭引数のURLのみ。本実装は全引数を転送する。
+
+### 未検証
+- トレイアイコン自体の表示、右クリックメニューの見た目、左クリックでの表示、メニューの「終了」クリック（このセッションでは画面操作不可。トレイ用の隠しウィンドウ `SlintSystemTrayWindow` が作られることまでは確認）。「終了」経路のコード（`quit_event_loop` → drop）は非常駐の終了と同じ。
+- 設定ファイルが開閉中に書き換えられた場合の動作（毎回読み直すコード経路のみ）。マルチモニタ/ハイDPI、エクスプローラーの再起動後のアイコン復帰。
+- 外部URLハンドラ登録（Phase 7）経由の実運用での転送。

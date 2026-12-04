@@ -2,8 +2,9 @@ import { Theme } from "theme.slint";
 import { BrowserTile, BrowserItem } from "components/browser_tile.slint";
 import { UrlBox } from "components/url_box.slint";
 
-// Rust needs these two names: the model item type and the Theme global.
+// Rust needs these names: the model item type, the Theme global and the tray component.
 export { BrowserItem, Theme }
+export { Tray } from "tray.slint";
 
 export component Picker inherits Window {
     // ---- inputs from Rust (the view model) ----
