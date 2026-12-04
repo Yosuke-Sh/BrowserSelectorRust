@@ -1,0 +1,73 @@
+import { CheckBox, ComboBox, Button, Palette } from "std-widgets.slint";
+import { Page, Section, Row, NumberRow } from "../components/form.slint";
+import { ColorField, ColorEntry } from "../components/color_field.slint";
+import { Tr } from "../tr.slint";
+
+export global VisualData {
+    in-out property <int> window-width;
+    in-out property <int> window-height;
+    in-out property <int> tile-width;
+    in-out property <int> tile-height;
+    in-out property <int> icon-size;
+    in-out property <int> icon-scale;       // percent
+    in-out property <int> corner-radius;
+    in-out property <int> button-opacity;   // percent
+    in-out property <int> elevation-index;
+    in-out property <bool> show-name;
+    in-out property <bool> show-url;
+    in-out property <bool> show-logo;
+    in-out property <bool> show-focus;
+    in-out property <int> focus-thickness;
+    in property <bool> can-capture-size;
+    in property <[ColorEntry]> colors;
+
+    callback capture-size();
+    callback color-edited(int, string);
+}
+
+export component VisualTab inherits Page {
+    Section {
+        title: Tr.t("Settings.Display.WindowSettings");
+        NumberRow { label: Tr.t("Settings.Display.InitialSize") + " (W)"; minimum: 320; maximum: 4000; value <=> VisualData.window-width; }
+        NumberRow { label: Tr.t("Settings.Display.InitialSize") + " (H)"; minimum: 200; maximum: 4000; value <=> VisualData.window-height; }
+        Row {
+            label: "";
+            Button {
+                text: Tr.t("Settings.Display.CaptureCurrentWindowSize");
+                enabled: VisualData.can-capture-size;
+                clicked => { VisualData.capture-size(); }
+            }
+        }
+        CheckBox { text: Tr.t("Settings.Display.ShowLogo"); checked <=> VisualData.show-logo; }
+        CheckBox { text: Tr.t("Settings.Display.ShowUrlInput"); checked <=> VisualData.show-url; }
+    }
+
+    Section {
+        title: Tr.t("Settings.Display.BrowserButtonSettings");
+        NumberRow { label: Tr.t("Settings.Display.ButtonSize") + " (W)"; minimum: 60; maximum: 600; value <=> VisualData.tile-width; }
+        NumberRow { label: Tr.t("Settings.Display.ButtonSize") + " (H)"; minimum: 40; maximum: 600; value <=> VisualData.tile-height; }
+        NumberRow { label: Tr.t("Settings.Display.IconSize"); minimum: 16; maximum: 256; value <=> VisualData.icon-size; }
+        NumberRow { label: Tr.t("Settings.Display.IconScale") + " (%)"; minimum: 50; maximum: 300; value <=> VisualData.icon-scale; }
+        NumberRow { label: Tr.t("Settings.Display.ButtonCornerRadius"); minimum: 0; maximum: 64; value <=> VisualData.corner-radius; }
+        NumberRow { label: Tr.t("Settings.Display.ButtonOpacity") + " (%)"; minimum: 0; maximum: 100; value <=> VisualData.button-opacity; }
+        Row {
+            label: Tr.t("Settings.Display.TileElevationStyle");
+            ComboBox {
+                width: 200px;
+                model: [Tr.t("Settings.Elevation.None"), Tr.t("Settings.Elevation.Shadow"), Tr.t("Settings.Elevation.Bevel"), Tr.t("Settings.Elevation.Outline")];
+                current-index <=> VisualData.elevation-index;
+            }
+        }
+        CheckBox { text: Tr.t("Settings.Display.ShowBrowserName"); checked <=> VisualData.show-name; }
+        CheckBox { text: Tr.t("Settings.Display.EnableFocusDisplay"); checked <=> VisualData.show-focus; }
+        NumberRow { label: Tr.t("Settings.Display.FocusLineWidth"); minimum: 1; maximum: 10; value <=> VisualData.focus-thickness; }
+    }
+
+    Section {
+        title: Tr.t("Settings.Display.BackgroundSettings");
+        for entry[i] in VisualData.colors: ColorField {
+            entry: entry;
+            edited(text) => { VisualData.color-edited(i, text); }
+        }
+    }
+}

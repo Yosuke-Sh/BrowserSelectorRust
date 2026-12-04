@@ -1,0 +1,95 @@
+import { Palette, SpinBox, ScrollView } from "std-widgets.slint";
+
+// Small building blocks shared by the settings tabs and dialogs.
+
+// A scrolling tab page: children are stacked with a margin.
+export component Page inherits ScrollView {
+    VerticalLayout {
+        width: root.visible-width;
+        padding: 16px;
+        spacing: 20px;
+        alignment: start;
+        @children
+    }
+}
+
+// Titled group with a divider line.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 10px;
+    Text {
+        text: root.title;
+        font-size: 15px;
+        font-weight: 600;
+        color: Palette.foreground;
+    }
+    Rectangle {
+        height: 1px;
+        background: Palette.border;
+    }
+    @children
+}
+
+// "Label ..... control" line.
+export component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-width: 230px;
+    in property <LayoutAlignment> align: start;     // stretch: fields fill the row (dialogs)
+    spacing: 12px;
+    alignment: root.align;
+    Text {
+        text: root.label;
+        width: root.label-width;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        color: Palette.foreground;
+    }
+    @children
+}
+
+// Row with an integer spin box.
+export component NumberRow inherits Row {
+    in-out property <int> value <=> box.value;
+    in-out property <int> minimum <=> box.minimum;
+    in-out property <int> maximum <=> box.maximum;
+    box := SpinBox {
+        width: 130px;
+    }
+}
+
+export component ErrorText inherits Text {
+    color: #d13438;
+    font-size: 13px;
+    wrap: word-wrap;
+}
+
+// Dimmed full-window layer with a centered card. Swallows all mouse input behind it.
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 480px;
+
+    background: #000000a0;
+    TouchArea { }
+    Rectangle {
+        width: min(root.card-width, root.width - 32px);
+        height: min(content.preferred-height, root.height - 32px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        // Opaque on purpose: Palette.control-background is translucent in the fluent style.
+        background: Palette.color-scheme == ColorScheme.dark ? #2b2b2b : #ffffff;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Palette.border;
+        content := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Text {
+                text: root.title;
+                font-size: 18px;
+                font-weight: 600;
+                color: Palette.foreground;
+            }
+            @children
+        }
+    }
+}

@@ -1,0 +1,58 @@
+import { Palette, Button, ScrollView } from "std-widgets.slint";
+import { Modal } from "../components/form.slint";
+import { Tr } from "../tr.slint";
+
+export global IconDialog {
+    in-out property <bool> open;
+    in property <[image]> icons;
+    in-out property <int> selected: -1;
+    in property <string> source;    // file the icons come from
+
+    callback browse();
+    callback accept();
+    callback cancel();
+}
+
+export component IconSelectDialog inherits Modal {
+    in property <int> columns: 9;
+    in property <length> cell: 44px;
+
+    title: Tr.t("Dialog.IconSelection.Title");
+    card-width: root.columns * root.cell + 60px;
+
+    Text {
+        text: IconDialog.source;
+        font-size: 12px;
+        color: Palette.foreground.with-alpha(0.6);
+        overflow: elide;
+    }
+    ScrollView {
+        height: 220px;
+        content-height: ceil(IconDialog.icons.length / root.columns) * root.cell;
+        for icon[i] in IconDialog.icons: Rectangle {
+            x: mod(i, root.columns) * root.cell;
+            y: floor(i / root.columns) * root.cell;
+            width: root.cell;
+            height: root.cell;
+            border-radius: 4px;
+            background: IconDialog.selected == i ? Palette.accent-background.with-alpha(0.35) : transparent;
+            TouchArea {
+                clicked => { IconDialog.selected = i; }
+                double-clicked => { IconDialog.selected = i; IconDialog.accept(); }
+            }
+            Image {
+                source: icon;
+                width: 32px;
+                height: 32px;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        Button { text: Tr.t("Dialog.IconSelection.BrowseFile"); clicked => { IconDialog.browse(); } }
+        Rectangle { }
+        Button { text: Tr.t("Dialog.IconSelection.SelectThisIcon"); primary: true; enabled: IconDialog.selected >= 0; clicked => { IconDialog.accept(); } }
+        Button { text: Tr.t("Common.Cancel"); clicked => { IconDialog.cancel(); } }
+    }
+}

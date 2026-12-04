@@ -7,9 +7,10 @@ URLを開くブラウザを選ぶ Windows 用ツールの Rust 移植版です�
 - **通常起動**: `browser-selector.exe` を実行するとブラウザ選択ウィンドウが開きます。
 - **URL を指定して起動**: `browser-selector.exe https://example.com` で、そのURLを開くブラウザを選べます。URLルールに一致すれば選択なしで直接開きます。
 - **トレイ常駐で起動**: `browser-selector.exe --tray`（短縮形 `-t`）。ウィンドウは出さず、通知領域（トレイ）に常駐します。トレイアイコンをクリックすると選択ウィンドウが開きます。URL を付けた場合はそのURLでウィンドウを開きます。
-- **常に常駐させる**: 設定フォルダの `appsettings.json` で `"AlwaysResidentInTray": true` にします（次回起動から有効）。
+- **設定画面**: `browser-selector.exe --settings`、トレイメニューの「設定」、選択ウィンドウ右下の歯車、または選択ウィンドウで `Ctrl+,`。
+- **常に常駐させる**: 設定画面の「一般」で「システムトレイに常駐する」をオンにします（次回起動から有効）。
 - **その他のオプション**: `-d <秒>`（自動起動までの秒数）、`-b <GUID>`（ブラウザ指定）、`--silent`、`-h`（ヘルプ）、`-v`（バージョン）。
-- **設定の場所**: `%APPDATA%\BrowserSelectorRust\`（`appsettings.json`、`browsers.json`、`urlrules.json`、`visualsettings.json`、`logs\`）。設定画面ができるまでは、トレイメニューの「設定フォルダを開く」または選択ウィンドウで `Ctrl+,` を押すとこのフォルダが開きます。
+- **設定の場所**: `%APPDATA%\BrowserSelectorRust\`（`appsettings.json`、`browsers.json`、`urlrules.json`、`visualsettings.json`、`logs\`）。
 - `ShowTitleBar` が `true`（既定）なら通常のタイトルバー付き、`false` ならタイトルバーなし（背景をドラッグして移動）になります。
 
 ## ビルド

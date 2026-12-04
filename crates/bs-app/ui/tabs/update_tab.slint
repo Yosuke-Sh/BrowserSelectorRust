@@ -1,0 +1,24 @@
+import { CheckBox } from "std-widgets.slint";
+import { Page, Section, NumberRow } from "../components/form.slint";
+import { Tr } from "../tr.slint";
+
+// Saved only: the updater itself arrives in a later phase.
+export global UpdateData {
+    in-out property <bool> check;
+    in-out property <int> interval-hours;
+    in-out property <bool> prereleases;
+}
+
+export component UpdateTab inherits Page {
+    Section {
+        title: Tr.t("Settings.App.UpdateSettings");
+        CheckBox { text: Tr.t("Settings.App.AutoUpdateCheck"); checked <=> UpdateData.check; }
+        NumberRow {
+            label: Tr.t("Settings.App.UpdateCheckInterval");
+            minimum: 1;
+            maximum: 720;
+            value <=> UpdateData.interval-hours;
+        }
+        CheckBox { text: Tr.t("Settings.App.IncludePrereleases"); checked <=> UpdateData.prereleases; }
+    }
+}

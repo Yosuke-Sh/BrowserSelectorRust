@@ -1,0 +1,92 @@
+import { Palette, Button, CheckBox, ListView } from "std-widgets.slint";
+import { ErrorText } from "../components/form.slint";
+import { Tr } from "../tr.slint";
+
+export struct BrowserRow {
+    name: string,
+    path: string,
+    icon: image,
+    enabled: bool,
+    is-default: bool,
+}
+
+export global BrowsersData {
+    in property <[BrowserRow]> rows;
+    in-out property <int> selected: -1;
+    in property <string> status;
+
+    callback add();
+    callback edit(int);
+    callback duplicate(int);
+    callback remove(int);
+    callback move(int, int);       // index, delta (-1 up, +1 down)
+    callback set-default(int);
+    callback set-enabled(int, bool);
+    callback redetect();
+}
+
+export component BrowsersTab inherits VerticalLayout {
+    padding: 16px;
+    spacing: 10px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Button { text: Tr.t("Common.Add"); clicked => { BrowsersData.add(); } }
+        Button { text: Tr.t("Common.Edit"); enabled: BrowsersData.selected >= 0; clicked => { BrowsersData.edit(BrowsersData.selected); } }
+        Button { text: Tr.t("Settings.Browser.Duplicate"); enabled: BrowsersData.selected >= 0; clicked => { BrowsersData.duplicate(BrowsersData.selected); } }
+        Button { text: Tr.t("Common.Delete"); enabled: BrowsersData.selected >= 0; clicked => { BrowsersData.remove(BrowsersData.selected); } }
+        Button { text: "▲"; enabled: BrowsersData.selected > 0; clicked => { BrowsersData.move(BrowsersData.selected, -1); } }
+        Button { text: "▼"; enabled: BrowsersData.selected >= 0 && BrowsersData.selected < BrowsersData.rows.length - 1; clicked => { BrowsersData.move(BrowsersData.selected, 1); } }
+        Rectangle { }
+        Button { text: Tr.t("Settings.Browser.SetDefault"); enabled: BrowsersData.selected >= 0; clicked => { BrowsersData.set-default(BrowsersData.selected); } }
+        Button { text: Tr.t("Settings.Browser.RedetectBrowsers"); clicked => { BrowsersData.redetect(); } }
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Palette.border;
+        border-radius: 4px;
+        background: Palette.control-background;
+        ListView {
+            for row[i] in BrowsersData.rows: Rectangle {
+                height: 44px;
+                background: BrowsersData.selected == i ? Palette.accent-background.with-alpha(0.25) : transparent;
+                TouchArea {
+                    clicked => { BrowsersData.selected = i; }
+                    double-clicked => { BrowsersData.edit(i); }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Image {
+                        source: row.icon;
+                        width: 28px;
+                        height: 28px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: row.name; color: Palette.foreground; overflow: elide; }
+                        Text { text: row.path; font-size: 11px; color: Palette.foreground.with-alpha(0.6); overflow: elide; }
+                    }
+                    if row.is-default: Text {
+                        text: Tr.t("MainWindow.DefaultBrowserBadge");
+                        vertical-alignment: center;
+                        color: Palette.accent-background;
+                    }
+                    CheckBox {
+                        checked: row.enabled;
+                        toggled => { BrowsersData.set-enabled(i, self.checked); }
+                    }
+                }
+            }
+        }
+    }
+
+    if BrowsersData.status != "": Text {
+        text: BrowsersData.status;
+        color: Palette.foreground;
+        wrap: word-wrap;
+    }
+}

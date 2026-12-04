@@ -1,0 +1,72 @@
+import { Palette, TabWidget, Button } from "std-widgets.slint";
+import { Tr } from "tr.slint";
+import { ErrorText } from "components/form.slint";
+import { GeneralTab } from "tabs/general_tab.slint";
+import { BrowsersTab } from "tabs/browsers_tab.slint";
+import { RulesTab } from "tabs/rules_tab.slint";
+import { VisualTab } from "tabs/visual_tab.slint";
+import { LogTab } from "tabs/log_tab.slint";
+import { UpdateTab } from "tabs/update_tab.slint";
+import { BrowserEditDialog, BrowserDialog } from "dialogs/browser_edit.slint";
+import { RuleEditDialog, RuleDialog } from "dialogs/rule_edit.slint";
+import { IconSelectDialog, IconDialog } from "dialogs/icon_select.slint";
+
+// Rust needs these to fill the forms and to hook the callbacks.
+export { Tr }
+export { GeneralData } from "tabs/general_tab.slint";
+export { BrowsersData, BrowserRow } from "tabs/browsers_tab.slint";
+export { RulesData, RuleRow } from "tabs/rules_tab.slint";
+export { VisualData } from "tabs/visual_tab.slint";
+export { ColorEntry } from "components/color_field.slint";
+export { LogData } from "tabs/log_tab.slint";
+export { UpdateData } from "tabs/update_tab.slint";
+export { BrowserDialog } from "dialogs/browser_edit.slint";
+export { RuleDialog } from "dialogs/rule_edit.slint";
+export { IconDialog } from "dialogs/icon_select.slint";
+
+export component SettingsWindow inherits Window {
+    in property <bool> dark;
+    in property <bool> keep-on-top;     // opened on top of the (always-on-top) picker
+    in property <string> error;         // save error shown in the footer
+
+    callback save();
+    callback cancel();
+
+    title: Tr.t("SettingsWindow.Title");
+    icon: @image-url("../../../assets/icons/app-48.png");
+    always-on-top: root.keep-on-top;
+    background: Palette.background;
+    preferred-width: 820px;
+    preferred-height: 700px;
+    min-width: 640px;
+    min-height: 480px;
+
+    // Rust sets `dark` after the component is created, so react to the change (init runs too early).
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        TabWidget {
+            Tab { title: Tr.t("SettingsWindow.General"); GeneralTab { } }
+            Tab { title: Tr.t("SettingsWindow.Browser"); BrowsersTab { } }
+            Tab { title: Tr.t("SettingsWindow.UrlRules"); RulesTab { } }
+            Tab { title: Tr.t("SettingsWindow.Display"); VisualTab { } }
+            Tab { title: Tr.t("SettingsWindow.Logging"); LogTab { } }
+            Tab { title: Tr.t("SettingsWindow.Update"); UpdateTab { } }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            ErrorText { text: root.error; vertical-alignment: center; horizontal-stretch: 1; }
+            Button { text: Tr.t("Common.Save"); primary: true; min-width: 110px; horizontal-stretch: 0; clicked => { root.save(); } }
+            Button { text: Tr.t("Common.Cancel"); min-width: 110px; horizontal-stretch: 0; clicked => { root.cancel(); } }
+        }
+    }
+
+    // Dialogs are overlays in this window: created only while open, so they cost nothing otherwise.
+    if BrowserDialog.open: BrowserEditDialog { width: root.width; height: root.height; }
+    if RuleDialog.open: RuleEditDialog { width: root.width; height: root.height; }
+    if IconDialog.open: IconSelectDialog { width: root.width; height: root.height; }
+}

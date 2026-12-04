@@ -15,8 +15,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 use uuid::Uuid;
 
-// Generates `Picker`, `BrowserItem` and `Theme` from ui/picker.slint.
-slint::include_modules!();
+use crate::ui::{BrowserItem, Picker, Theme};
 
 /// Hotkey labels by position: 1-9, then A-Z (same order as the WPF app).
 const BADGES: &str = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -45,7 +44,7 @@ pub enum KeyAction {
         keep_open: bool,
     },
     Move(Direction),
-    /// Ctrl+, (settings window arrives in a later phase).
+    /// Ctrl+, opens the settings window.
     Settings,
     Ignore,
 }
@@ -227,7 +226,7 @@ impl Session {
                     ui.set_focused_index(i as i32);
                 }
             }
-            KeyAction::Settings => app::open_settings_folder(),
+            KeyAction::Settings => app::open_settings(),
             KeyAction::Ignore => return false,
         }
         true
@@ -266,6 +265,13 @@ fn to_image(icon: bs_win::icon::Rgba) -> Image {
     ))
 }
 
+/// Icon number `index` of an exe/dll/ico as an image (empty image if it cannot be read).
+pub fn load_icon(file: &str, index: i32) -> Image {
+    bs_win::icon::extract(file, index)
+        .map(to_image)
+        .unwrap_or_default()
+}
+
 fn tile_for(index: usize, browser: &Browser) -> BrowserItem {
     let icon_file = if browser.icon_path.trim().is_empty() {
         &browser.executable_path
@@ -274,9 +280,7 @@ fn tile_for(index: usize, browser: &Browser) -> BrowserItem {
     };
     BrowserItem {
         name: browser.name.as_str().into(),
-        icon: bs_win::icon::extract(icon_file, browser.icon_index)
-            .map(to_image)
-            .unwrap_or_default(),
+        icon: load_icon(icon_file, browser.icon_index),
         initial: browser
             .name
             .chars()
@@ -287,7 +291,7 @@ fn tile_for(index: usize, browser: &Browser) -> BrowserItem {
     }
 }
 
-fn is_dark(mode: ThemeMode) -> bool {
+pub fn is_dark(mode: ThemeMode) -> bool {
     match mode {
         ThemeMode::Light => false,
         ThemeMode::Dark => true,
@@ -295,8 +299,8 @@ fn is_dark(mode: ThemeMode) -> bool {
     }
 }
 
-fn native_hwnd(ui: &Picker) -> Option<isize> {
-    match ui.window().window_handle().window_handle().ok()?.as_raw() {
+pub fn native_hwnd(window: &slint::Window) -> Option<isize> {
+    match window.window_handle().window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
         _ => None,
     }
@@ -317,7 +321,7 @@ fn finish_show(ui: slint::Weak<Picker>, b: Backdrop, tries: u32) {
     let delay = Duration::from_millis(if tries == 0 { 0 } else { 5 });
     Timer::single_shot(delay, move || {
         let Some(picker) = ui.upgrade() else { return };
-        match native_hwnd(&picker) {
+        match native_hwnd(picker.window()) {
             Some(hwnd) => {
                 if b.frameless {
                     bs_win::window::remove_caption_buttons(hwnd);
@@ -448,6 +452,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     ui.on_key(move |text, ctrl, shift| s.on_key(&text, ctrl, shift));
     let s = session.clone();
     ui.on_activity(move || s.on_activity());
+    ui.on_open_settings(app::open_settings);
 
     let mode = if app_settings.enable_glass_effect {
         app_settings.backdrop_mode
@@ -456,7 +461,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     };
     let weak = ui.as_weak();
     ui.on_drag_window(move || {
-        if let Some(hwnd) = weak.upgrade().as_ref().and_then(native_hwnd) {
+        if let Some(hwnd) = weak.upgrade().and_then(|ui| native_hwnd(ui.window())) {
             bs_win::window::start_drag(hwnd);
         }
     });

@@ -1,0 +1,28 @@
+import { CheckBox, ComboBox, Button } from "std-widgets.slint";
+import { Page, Section, Row } from "../components/form.slint";
+import { Tr } from "../tr.slint";
+
+export global LogData {
+    in-out property <bool> enabled;
+    in-out property <int> level-index;
+    callback open-folder();
+}
+
+export component LogTab inherits Page {
+    Section {
+        title: Tr.t("Settings.Logging.BasicLogSettings");
+        CheckBox { text: Tr.t("Settings.Logging.EnableLogging"); checked <=> LogData.enabled; }
+        Row {
+            label: Tr.t("Settings.Logging.LogLevel");
+            ComboBox {
+                width: 200px;
+                model: [Tr.t("LogLevel.Trace"), Tr.t("LogLevel.Debug"), Tr.t("LogLevel.Information"), Tr.t("LogLevel.Warning"), Tr.t("LogLevel.Error"), Tr.t("LogLevel.Critical")];
+                current-index <=> LogData.level-index;
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button { text: Tr.t("Settings.Logging.OpenLogFolder"); clicked => { LogData.open-folder(); } }
+        }
+    }
+}

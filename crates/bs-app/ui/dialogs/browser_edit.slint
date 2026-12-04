@@ -1,0 +1,77 @@
+import { Palette, Button, CheckBox, LineEdit, SpinBox } from "std-widgets.slint";
+import { Modal, Row, ErrorText } from "../components/form.slint";
+import { Tr } from "../tr.slint";
+
+export global BrowserDialog {
+    in-out property <bool> open;
+    in property <string> title;
+    in-out property <string> name;
+    in-out property <string> path;
+    in-out property <string> arguments;
+    in-out property <string> icon-path;
+    in-out property <int> icon-index;
+    in-out property <string> hotkey;
+    in-out property <bool> enabled: true;
+    in property <image> preview;
+    in property <string> error;
+
+    callback browse();
+    callback pick-icon();
+    callback preview-changed();
+    callback accept();
+    callback cancel();
+}
+
+export component BrowserEditDialog inherits Modal {
+    title: BrowserDialog.title;
+    card-width: 560px;
+
+    Row {
+        label: Tr.t("Dialog.BrowserEdit.BrowserName");
+        label-width: 120px;
+        align: stretch;
+        LineEdit { text <=> BrowserDialog.name; }
+    }
+    Row {
+        label: Tr.t("Dialog.BrowserEdit.ExecutablePath");
+        label-width: 120px;
+        align: stretch;
+        LineEdit { text <=> BrowserDialog.path; edited => { BrowserDialog.preview-changed(); } }
+        Button { text: Tr.t("Common.Browse"); clicked => { BrowserDialog.browse(); } }
+    }
+    Row {
+        label: Tr.t("Dialog.BrowserEdit.LaunchParameters");
+        label-width: 120px;
+        align: stretch;
+        LineEdit { text <=> BrowserDialog.arguments; }
+    }
+    Row {
+        label: Tr.t("Dialog.BrowserEdit.Icon");
+        label-width: 120px;
+        align: stretch;
+        Image { source: BrowserDialog.preview; min-width: 32px; max-width: 32px; height: 32px; horizontal-stretch: 0; }
+        LineEdit { text <=> BrowserDialog.icon-path; edited => { BrowserDialog.preview-changed(); } }
+        SpinBox {
+            width: 100px;
+            minimum: 0;
+            maximum: 9999;
+            value <=> BrowserDialog.icon-index;
+            edited => { BrowserDialog.preview-changed(); }
+        }
+        Button { text: Tr.t("Common.Select"); clicked => { BrowserDialog.pick-icon(); } }
+    }
+    Row {
+        label: Tr.t("Dialog.BrowserEdit.Hotkey");
+        label-width: 120px;
+        align: stretch;
+        LineEdit { width: 80px; text <=> BrowserDialog.hotkey; }
+    }
+    CheckBox { text: Tr.t("Dialog.BrowserEdit.EnableBrowser"); checked <=> BrowserDialog.enabled; }
+    if BrowserDialog.error != "": ErrorText { text: BrowserDialog.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        Button { text: Tr.t("Common.OK"); primary: true; clicked => { BrowserDialog.accept(); } }
+        Button { text: Tr.t("Common.Cancel"); clicked => { BrowserDialog.cancel(); } }
+    }
+}

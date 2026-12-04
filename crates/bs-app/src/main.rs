@@ -5,8 +5,10 @@ mod app;
 mod ipc;
 mod logging;
 mod picker;
+mod settings;
 mod time;
 mod tray;
+mod ui;
 
 fn main() -> std::process::ExitCode {
     app::run()

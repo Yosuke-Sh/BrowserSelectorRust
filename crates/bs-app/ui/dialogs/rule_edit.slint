@@ -1,0 +1,68 @@
+import { Palette, Button, CheckBox, LineEdit, ComboBox } from "std-widgets.slint";
+import { Modal, Row, NumberRow, ErrorText } from "../components/form.slint";
+import { Tr } from "../tr.slint";
+
+export global RuleDialog {
+    in-out property <bool> open;
+    in property <string> title;
+    in-out property <string> pattern;
+    in property <[string]> browsers;
+    in-out property <int> browser-index: -1;
+    in-out property <int> priority: 50;
+    in-out property <bool> enabled: true;
+    in-out property <string> description;
+    in property <string> error;
+
+    callback accept();
+    callback cancel();
+}
+
+export component RuleEditDialog inherits Modal {
+    title: RuleDialog.title;
+    card-width: 520px;
+
+    Row {
+        label: Tr.t("Dialog.UrlRuleEdit.UrlPattern");
+        label-width: 120px;
+        align: stretch;
+        LineEdit { text <=> RuleDialog.pattern; placeholder-text: "*.example.com"; }
+    }
+    Text {
+        text: Tr.t("Dialog.UrlRuleEdit.PatternExample");
+        font-size: 12px;
+        color: Palette.foreground.with-alpha(0.6);
+        wrap: word-wrap;
+    }
+    Row {
+        label: Tr.t("Dialog.UrlRuleEdit.TargetBrowser");
+        label-width: 120px;
+        align: stretch;
+        ComboBox {
+            width: 240px;
+            model: RuleDialog.browsers;
+            current-index <=> RuleDialog.browser-index;
+        }
+    }
+    NumberRow {
+        label: Tr.t("Dialog.UrlRuleEdit.Priority");
+        label-width: 120px;
+        align: stretch;
+        minimum: 1;
+        maximum: 100;
+        value <=> RuleDialog.priority;
+    }
+    Row {
+        label: Tr.t("Dialog.UrlRuleEdit.Description");
+        label-width: 120px;
+        align: stretch;
+        LineEdit { text <=> RuleDialog.description; }
+    }
+    CheckBox { text: Tr.t("Dialog.UrlRuleEdit.EnableRule"); checked <=> RuleDialog.enabled; }
+    if RuleDialog.error != "": ErrorText { text: RuleDialog.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        Button { text: Tr.t("Common.OK"); primary: true; clicked => { RuleDialog.accept(); } }
+        Button { text: Tr.t("Common.Cancel"); clicked => { RuleDialog.cancel(); } }
+    }
+}

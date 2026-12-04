@@ -1,0 +1,5 @@
+// Localized strings. Rust installs the handler (bs-core i18n), .slint files just write
+// `Tr.t` with a locale key. A test in bs-app checks that every key used here exists in all locales.
+export global Tr {
+    pure callback t(string) -> string;
+}

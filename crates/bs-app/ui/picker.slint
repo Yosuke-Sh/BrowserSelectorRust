@@ -33,6 +33,7 @@ export component Picker inherits Window {
     callback key(string /* text */, bool /* ctrl */, bool /* shift */) -> bool;
     callback drag-window;                     // frameless: start moving the window
     callback activity;                        // any user interaction (cancels the countdown)
+    callback open-settings;                   // gear button (same as Ctrl+,)
 
     // `Window` background shows through where nothing is drawn; transparent lets Mica through.
     background: root.backdrop-active ? transparent : Theme.window-bg;
@@ -41,6 +42,7 @@ export component Picker inherits Window {
     preferred-width: root.initial-width;
     preferred-height: root.initial-height;
     title: "BrowserSelector";
+    icon: @image-url("../../../assets/icons/app-48.png");
 
     // Layout numbers shared by the grid below.
     property <length> cell-w: root.tile-width + 2 * Theme.tile-margin;
@@ -131,8 +133,28 @@ export component Picker inherits Window {
             font-size: 13px;
             wrap: word-wrap;
             x: Theme.padding;
-            width: root.width - 2 * Theme.padding;
+            width: root.width - 2 * Theme.padding - 30px;
             y: root.height - self.height - 14px;
+        }
+
+        // Settings gear, bottom-right corner: out of the way of the tiles and the title.
+        Rectangle {
+            x: root.width - self.width - 8px;
+            y: root.height - self.height - 8px;
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            background: gear.has-hover ? Theme.tile-hover : transparent;
+            Text {
+                // Settings glyph of the system icon font (present on Windows 10 and 11).
+                text: "\u{E713}";
+                font-family: "Segoe MDL2 Assets";
+                color: Theme.text-dim;
+                font-size: 16px;
+            }
+            gear := TouchArea {
+                clicked => { root.open-settings(); }
+            }
         }
     }
 }

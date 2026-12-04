@@ -11,14 +11,21 @@
 
 .EXAMPLE
   .\scripts\measure-memory.ps1 -Cycles 100
+
+.EXAMPLE
+  .\scripts\measure-memory.ps1 -Window Settings -Cycles 20   # settings window instead of the picker
 #>
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\target\release\browser-selector.exe'),
     [int]$Cycles = 100,
-    [int]$SampleEvery = 10
+    [int]$SampleEvery = 10,
+    # Which window to open and close each cycle (the settings window is found by its English title).
+    [ValidateSet('Picker', 'Settings')][string]$Window = 'Picker'
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
+$WindowTitle = if ($Window -eq 'Settings') { 'Settings' } else { 'BrowserSelector' }
+$OpenArgs = if ($Window -eq 'Settings') { '--settings' } else { 'https://measure.invalid/1' }
 
 Add-Type -TypeDefinition @'
 using System;
@@ -34,14 +41,14 @@ public static class Native {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder s, int max);
 
-    // The picker is the visible top-level window titled "BrowserSelector" (Process.MainWindowHandle
+    // The window is the visible top-level window with this title (Process.MainWindowHandle
     // would return winit's hidden helper window instead).
-    public static IntPtr FindPicker(uint pid) {
+    public static IntPtr FindWindowOf(uint pid, string wanted) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => {
             uint p; GetWindowThreadProcessId(h, out p);
             var title = new StringBuilder(64); GetWindowText(h, title, 64);
-            if (p == pid && IsWindowVisible(h) && title.ToString() == "BrowserSelector") { found = h; return false; }
+            if (p == pid && IsWindowVisible(h) && title.ToString() == wanted) { found = h; return false; }
             return true;
         }, IntPtr.Zero);
         return found;
@@ -58,11 +65,10 @@ if (Test-Path $real) {
     Get-ChildItem $real -File | Where-Object Extension -eq '.json' | Copy-Item -Destination $settingsDir
 }
 $appFile = Join-Path $settingsDir 'appsettings.json'
-$app = if (Test-Path $appFile) { Get-Content $appFile -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
-$app | Add-Member -NotePropertyName AlwaysResidentInTray -NotePropertyValue $true -Force
-$app | Add-Member -NotePropertyName DefaultDelay -NotePropertyValue 0 -Force   # no auto-launch countdown
-$app | ConvertTo-Json | Set-Content $appFile -Encoding UTF8
-'[]' | Set-Content (Join-Path $settingsDir 'urlrules.json') -Encoding UTF8       # no rule can match
+# Minimal appsettings (everything else defaults). Written without a BOM (serde_json rejects one,
+# which Windows PowerShell 5.1's `Set-Content -Encoding UTF8` would add).
+[IO.File]::WriteAllText($appFile, '{"AlwaysResidentInTray": true, "DefaultDelay": 0, "RegisterProtocol": false}')
+[IO.File]::WriteAllText((Join-Path $settingsDir 'urlrules.json'), '[]')       # no rule can match
 
 function Get-Sample([System.Diagnostics.Process]$p, [string]$label, [bool]$withPrivateWs = $false) {
     $p.Refresh()
@@ -84,7 +90,7 @@ function Get-Sample([System.Diagnostics.Process]$p, [string]$label, [bool]$withP
 
 function Wait-Window([System.Diagnostics.Process]$p, [bool]$present) {
     for ($i = 0; $i -lt 300; $i++) {
-        if (([Native]::FindPicker([uint32]$p.Id) -ne [IntPtr]::Zero) -eq $present) { return }
+        if (([Native]::FindWindowOf([uint32]$p.Id, $WindowTitle) -ne [IntPtr]::Zero) -eq $present) { return }
         Start-Sleep -Milliseconds 10
     }
     throw "timeout waiting for window present=$present"
@@ -102,13 +108,13 @@ try {
     $rows += Get-Sample $proc 'idle (3 s after start)' $true
 
     for ($i = 1; $i -le $Cycles; $i++) {
-        Start-Process $Exe -ArgumentList "https://measure.invalid/$i" -Wait   # forwards the URL
+        Start-Process $Exe -ArgumentList $OpenArgs -Wait   # forwards the command line to the resident process
         Wait-Window $proc $true
         if ($i -eq 1) {
             Start-Sleep -Milliseconds 500
-            $rows += Get-Sample $proc 'picker shown' $true
+            $rows += Get-Sample $proc "$Window shown" $true
         }
-        [void][Native]::PostMessage([Native]::FindPicker([uint32]$proc.Id), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+        [void][Native]::PostMessage([Native]::FindWindowOf([uint32]$proc.Id, $WindowTitle), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
         Wait-Window $proc $false
         if ($i -eq 1) {
             Start-Sleep -Milliseconds 500

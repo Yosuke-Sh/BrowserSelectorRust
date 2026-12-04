@@ -1,0 +1,81 @@
+import { Palette, Button, CheckBox, ListView, LineEdit } from "std-widgets.slint";
+import { Tr } from "../tr.slint";
+
+export struct RuleRow {
+    pattern: string,
+    browser: string,
+    priority: int,
+    enabled: bool,
+}
+
+export global RulesData {
+    in property <[RuleRow]> rows;
+    in-out property <int> selected: -1;
+    in-out property <string> test-url;
+    in property <string> test-result;
+
+    callback add();
+    callback edit(int);
+    callback remove(int);
+    callback set-enabled(int, bool);
+    callback test-changed(string);
+}
+
+export component RulesTab inherits VerticalLayout {
+    padding: 16px;
+    spacing: 10px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Button { text: Tr.t("Settings.UrlRules.AddRule"); clicked => { RulesData.add(); } }
+        Button { text: Tr.t("Common.Edit"); enabled: RulesData.selected >= 0; clicked => { RulesData.edit(RulesData.selected); } }
+        Button { text: Tr.t("Common.Delete"); enabled: RulesData.selected >= 0; clicked => { RulesData.remove(RulesData.selected); } }
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Palette.border;
+        border-radius: 4px;
+        background: Palette.control-background;
+        ListView {
+            for row[i] in RulesData.rows: Rectangle {
+                height: 40px;
+                background: RulesData.selected == i ? Palette.accent-background.with-alpha(0.25) : transparent;
+                TouchArea {
+                    clicked => { RulesData.selected = i; }
+                    double-clicked => { RulesData.edit(i); }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Text { text: row.pattern; color: Palette.foreground; vertical-alignment: center; overflow: elide; horizontal-stretch: 3; }
+                    Text { text: "→  " + row.browser; color: Palette.foreground; vertical-alignment: center; overflow: elide; horizontal-stretch: 2; }
+                    Text { text: "P" + row.priority; color: Palette.foreground.with-alpha(0.6); vertical-alignment: center; width: 44px; }
+                    CheckBox {
+                        checked: row.enabled;
+                        toggled => { RulesData.set-enabled(i, self.checked); }
+                    }
+                }
+            }
+        }
+    }
+
+    Text {
+        text: Tr.t("Settings.UrlRules.RuleTest");
+        font-weight: 600;
+        color: Palette.foreground;
+    }
+    LineEdit {
+        placeholder-text: Tr.t("Settings.UrlRules.EnterTestUrl");
+        text <=> RulesData.test-url;
+        edited(t) => { RulesData.test-changed(t); }
+    }
+    Text {
+        text: RulesData.test-result;
+        color: Palette.foreground;
+        wrap: word-wrap;
+        min-height: 20px;
+    }
+}

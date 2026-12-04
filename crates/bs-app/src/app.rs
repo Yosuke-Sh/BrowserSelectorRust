@@ -1,8 +1,9 @@
 //! Startup flow (port of `App.xaml.cs`): CLI -> single instance -> settings -> rules -> direct
 //! launch or picker, and the resident lifecycle (tray, picker opened and dropped per request).
 
-use crate::picker::{self, Picker, Tray};
-use crate::{ipc, logging, time, tray};
+use crate::picker;
+use crate::ui::{Picker, SettingsWindow, Tray};
+use crate::{ipc, logging, settings, time, tray};
 use bs_core::cli::{self, Options};
 use bs_core::i18n::I18n;
 use bs_core::model::{AppSettings, Browser, LogSettings, UrlRule, VisualSettings};
@@ -27,6 +28,8 @@ const DEBUG_MEM_FLAG: &str = "--debug-mem";
 pub enum Startup {
     Help,
     Version,
+    /// Open the settings window (`--settings`).
+    Settings,
     /// Nothing to do (e.g. `--silent` without a URL).
     Nothing,
     /// Launch this browser with the URL and exit, without any window.
@@ -38,7 +41,7 @@ pub enum Startup {
     },
 }
 
-/// Pure decision, in the order of the WPF startup: help, version, `--silent`, URL rule,
+/// Pure decision, in the order of the WPF startup: help, version, `--settings`, `--silent`, URL rule,
 /// `-b`, otherwise the picker.
 ///
 /// WPF quirks kept: `--auto-launch` only sets the delay to 0 (so it disables the countdown);
@@ -56,6 +59,9 @@ pub fn decide(
     }
     if opts.show_version {
         return Startup::Version;
+    }
+    if opts.settings {
+        return Startup::Settings;
     }
     let url = opts.url.as_deref().filter(|u| !u.trim().is_empty());
     let mut enabled = browsers.iter().filter(|b| b.is_enabled);
@@ -193,6 +199,7 @@ struct App {
     /// `AlwaysResidentInTray` at startup.
     resident: bool,
     picker: RefCell<Option<Picker>>,
+    settings: RefCell<Option<SettingsWindow>>,
     tray: RefCell<Option<Tray>>,
 }
 
@@ -212,13 +219,28 @@ pub fn request_close() {
     let _ = slint::invoke_from_event_loop(|| with_app(App::close_picker));
 }
 
-/// shortcut: opens the settings folder in Explorer until the Phase 6 settings window exists.
-pub fn open_settings_folder() {
+/// Opens the settings window, or brings the open one to the front.
+pub fn open_settings() {
+    // Deferred: this is called from callbacks of the picker / tray menu.
+    let _ = slint::invoke_from_event_loop(|| with_app(App::open_settings));
+}
+
+/// Asks the UI thread to close (drop) the settings window.
+pub fn request_close_settings() {
+    let _ = slint::invoke_from_event_loop(|| with_app(App::close_settings));
+}
+
+/// Logical size of the open picker (for "use the current size" in the settings window).
+pub fn picker_size() -> Option<(f64, f64)> {
+    let mut size = None;
     with_app(|app| {
-        if let Err(e) = bs_win::shell::open(&app.dir.to_string_lossy()) {
-            log::warn!("could not open the settings folder: {e}");
-        }
+        size = app.picker.borrow().as_ref().map(|p| {
+            let w = p.window();
+            let logical = w.size().to_logical(w.scale_factor());
+            (f64::from(logical.width), f64::from(logical.height))
+        });
     });
+    size
 }
 
 /// Tray "open": the picker without a URL.
@@ -242,6 +264,10 @@ impl App {
         match startup {
             // Help and version are answered before any instance logic.
             Startup::Help | Startup::Version | Startup::Nothing => true,
+            Startup::Settings => {
+                self.open_settings();
+                true
+            }
             Startup::Direct(id) => self.launch_direct(id, &opts, loaded),
             Startup::Picker { focus, delay } => {
                 // A picker that is already open is replaced: new URL, fresh countdown, on top.
@@ -299,12 +325,39 @@ impl App {
         }
     }
 
+    fn open_settings(&self) {
+        if let Some(ui) = self.settings.borrow().as_ref() {
+            settings::bring_to_front(ui);
+            return;
+        }
+        let on_top = self.picker.borrow().is_some();
+        match settings::open(self.store(), on_top) {
+            Ok(ui) => *self.settings.borrow_mut() = Some(ui),
+            Err(e) => {
+                log::error!("settings window failed: {e}");
+                message_box::error(APP_NAME, &e.to_string());
+            }
+        }
+    }
+
+    /// Settings closed: free the window and give the pages back; finish if nothing else is open.
+    fn close_settings(&self) {
+        if let Some(ui) = self.settings.borrow_mut().take() {
+            let _ = ui.hide();
+        }
+        bs_win::memory::trim();
+        log_mem(self.debug_mem, "settings closed + trim");
+        if !self.resident && self.picker.borrow().is_none() {
+            let _ = slint::quit_event_loop();
+        }
+    }
+
     /// Picker closed: free it, give the pages back, and either stay in the tray or finish.
     fn close_picker(&self) {
         self.close_picker_window();
         bs_win::memory::trim();
         log_mem(self.debug_mem, "picker closed + trim");
-        if !self.resident {
+        if !self.resident && self.settings.borrow().is_none() {
             let _ = slint::quit_event_loop();
         }
     }
@@ -389,6 +442,7 @@ pub fn run() -> ExitCode {
         debug_mem,
         resident: app_settings.always_resident_in_tray || opts.tray,
         picker: RefCell::new(None),
+        settings: RefCell::new(None),
         tray: RefCell::new(None),
     });
     APP.with(|a| a.set(app.clone()).ok());
@@ -402,9 +456,9 @@ pub fn run() -> ExitCode {
 
     let ok = app.launch(opts);
     // Not resident and nothing on screen (direct launch, `--silent`, error): done.
-    let done = !app.resident && app.picker.borrow().is_none();
+    let done = !app.resident && app.picker.borrow().is_none() && app.settings.borrow().is_none();
     let mut loop_result = Ok(());
-    if app.resident && app.picker.borrow().is_none() {
+    if app.resident && app.picker.borrow().is_none() && app.settings.borrow().is_none() {
         bs_win::memory::trim(); // sitting in the tray: start-up garbage out of the working set
     }
     if !done {
@@ -413,6 +467,7 @@ pub fn run() -> ExitCode {
     // Remove the tray icon and the picker before the instance slot is released.
     app.tray.borrow_mut().take();
     app.close_picker_window();
+    app.settings.borrow_mut().take();
     log_mem(debug_mem, "before exit");
     match loop_result {
         Ok(()) if ok => ExitCode::SUCCESS,
@@ -516,6 +571,21 @@ mod tests {
         b[1].is_default = true;
         assert_eq!(decide(&o, &a, &r, &b), Startup::Direct(b[1].id));
         assert_eq!(decide(&opts(&["--silent"]), &a, &r, &b), Startup::Nothing);
+    }
+
+    #[test]
+    fn settings_flag_wins_over_url_and_silent() {
+        let (a, r, b) = setup();
+        assert_eq!(
+            decide(&opts(&["--settings"]), &a, &r, &b),
+            Startup::Settings
+        );
+        let o = opts(&["--settings", "--silent", "https://example.com"]);
+        assert_eq!(decide(&o, &a, &r, &b), Startup::Settings);
+        assert_eq!(
+            decide(&opts(&["-v", "--settings"]), &a, &r, &b),
+            Startup::Version
+        );
     }
 
     #[test]
