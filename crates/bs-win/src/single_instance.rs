@@ -213,10 +213,8 @@ mod tests {
         }
 
         // A client that connects and never writes must not block the shutdown.
-        let hung = OpenOptions::new()
-            .write(true)
-            .open(&second.pipe_path)
-            .unwrap();
+        // `connect` retries ERROR_PIPE_BUSY: the server may not have disconnected the last client yet.
+        let hung = connect(&second.pipe_path).unwrap();
         thread::sleep(Duration::from_millis(100));
         let t = Instant::now();
         drop(primary); // stops the server and frees the names
