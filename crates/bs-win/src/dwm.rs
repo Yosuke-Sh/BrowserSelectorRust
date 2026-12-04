@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Dwm::{
     DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_MAINWINDOW, DWMSBT_NONE,
     DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
-    DWMWCP_ROUNDSMALL, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    DWMWCP_ROUNDSMALL, DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::UI::Controls::MARGINS;
 
@@ -80,6 +80,24 @@ pub fn apply(hwnd: isize, mode: BackdropMode, dark: bool, corner: Corner) -> boo
     };
     // SAFETY: `margins` is a valid MARGINS; `hwnd` is the caller's window.
     unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) }.is_ok()
+}
+
+/// What DWM currently says about a window: (backdrop type, immersive dark mode, corner
+/// preference), the raw `DWMSBT_*` / bool / `DWMWCP_*` values. For tests and diagnostics.
+pub fn query(hwnd: isize) -> Option<(i32, i32, i32)> {
+    let h = HWND(hwnd as *mut c_void);
+    let get = |attr| {
+        let mut v = 0i32;
+        // SAFETY: `v` is a live 4-byte out value and its size is passed with it.
+        unsafe { DwmGetWindowAttribute(h, attr, (&mut v as *mut i32).cast::<c_void>(), 4) }
+            .ok()
+            .map(|()| v)
+    };
+    Some((
+        get(DWMWA_SYSTEMBACKDROP_TYPE)?,
+        get(DWMWA_USE_IMMERSIVE_DARK_MODE)?,
+        get(DWMWA_WINDOW_CORNER_PREFERENCE)?,
+    ))
 }
 
 #[cfg(test)]

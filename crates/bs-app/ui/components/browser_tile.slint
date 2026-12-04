@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Look } from "../theme.slint";
 
 // One entry of the tile grid. Rust fills a model of these (like an ObservableCollection<Browser>).
 export struct BrowserItem {
@@ -19,49 +19,102 @@ export component BrowserTile inherits Rectangle {
     callback activated(bool /* keep window open (Ctrl) */);
     callback moved;                   // pointer moved over the tile
 
-    border-radius: 8px;
-    background: area.has-hover ? Theme.tile-hover : Theme.tile-bg;
-    border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? Theme.accent : Theme.tile-border;
+    // Elevation "shadow": an offset opaque rectangle (what WPF does too). Real drop shadows
+    // need alpha, which the software renderer does not have.
+    if Look.elevation == 1: Rectangle {
+        x: 2px;
+        y: 3px;
+        width: root.width;
+        height: root.height;
+        border-radius: Look.tile-radius;
+        background: Look.shadow;
+    }
 
-    // Icon, or the first letter when the browser has no extractable icon.
-    if root.item.icon.width > 0: Image {
-        source: root.item.icon;
-        width: root.icon-size;
-        height: root.icon-size;
-        x: (root.width - self.width) / 2;
-        y: root.show-name ? (root.height - self.height) / 2 - 10px : (root.height - self.height) / 2;
+    body := Rectangle {
+        border-radius: Look.tile-radius;
+        background: area.has-hover ? Look.tile-hover : Look.tile-bg;
+        border-width: 1px;
+        border-color: area.has-hover ? Theme.accent : Theme.border;
+        // Cheap hover feedback: colors only (scaling is not available in the software renderer).
+        animate background { duration: 120ms; }
+        animate border-color { duration: 120ms; }
+
+        // Icon, or the first letter when the browser has no extractable icon.
+        if root.item.icon.width > 0: Image {
+            source: root.item.icon;
+            width: root.icon-size;
+            height: root.icon-size;
+            x: (parent.width - self.width) / 2;
+            y: root.show-name ? (parent.height - self.height) / 2 - 10px : (parent.height - self.height) / 2;
+        }
+        if root.item.icon.width == 0: Text {
+            text: root.item.initial;
+            color: Look.tile-fg;
+            font-size: root.icon-size * 0.8;
+            x: (parent.width - self.width) / 2;
+            y: root.show-name ? (parent.height - self.height) / 2 - 10px : (parent.height - self.height) / 2;
+        }
+        if root.show-name: Text {
+            text: root.item.name;
+            color: Look.tile-fg;
+            font-size: 13px;
+            overflow: elide;
+            horizontal-alignment: center;
+            x: 6px;
+            width: parent.width - 12px;
+            y: parent.height - self.height - 8px;
+        }
     }
-    if root.item.icon.width == 0: Text {
-        text: root.item.initial;
-        color: Theme.text-dim;
-        font-size: root.icon-size * 0.8;
-        x: (root.width - self.width) / 2;
-        y: root.show-name ? (root.height - self.height) / 2 - 10px : (root.height - self.height) / 2;
+
+    // Bevel: light edges top and left, dark edges bottom and right. Four bars, because the
+    // software renderer cannot paint a gradient border.
+    if Look.elevation == 2: Rectangle {
+        property <length> r: Look.tile-radius;
+        Rectangle { x: parent.r; y: 0px; width: root.width - 2 * parent.r; height: 2px; background: Look.bevel-light; }
+        Rectangle { x: 0px; y: parent.r; width: 2px; height: root.height - 2 * parent.r; background: Look.bevel-light; }
+        Rectangle { x: parent.r; y: root.height - 2px; width: root.width - 2 * parent.r; height: 2px; background: Look.bevel-dark; }
+        Rectangle { x: root.width - 2px; y: parent.r; width: 2px; height: root.height - 2 * parent.r; background: Look.bevel-dark; }
     }
-    if root.show-name: Text {
-        text: root.item.name;
-        color: Theme.text;
-        font-size: 13px;
-        overflow: elide;
-        horizontal-alignment: center;
-        x: 6px;
-        width: root.width - 12px;
-        y: root.height - self.height - 8px;
+    if Look.elevation == 3: Rectangle {
+        border-radius: Look.tile-radius;
+        border-width: 1.5px;
+        border-color: Theme.accent;
     }
+
+    // Hotkey badge (top left), "default" pill (top right).
     Text {
         text: root.item.hotkey;
-        color: Theme.text-dim;
+        color: Look.tile-dim;
         font-size: 11px;
         x: 8px;
         y: 6px;
     }
-    if root.item.is-default: Text {
-        text: root.default-label;
-        color: Theme.accent;
-        font-size: 11px;
-        x: root.width - self.width - 8px;
-        y: 6px;
+    if root.item.is-default: Rectangle {
+        x: root.width - self.width - 6px;
+        y: 5px;
+        height: 16px;
+        width: badge.preferred-width + 12px;
+        border-radius: 8px;
+        background: Theme.accent;
+        badge := Text {
+            text: root.default-label;
+            color: Theme.on-accent;
+            font-size: 10px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // Keyboard focus ring: outside the tile, like the WPF `FocusRing` (margin -2).
+    if root.focused: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-radius: Look.tile-radius + 2px;
+        border-width: Look.focus-thickness;
+        border-color: Look.focus;
     }
 
     area := TouchArea {

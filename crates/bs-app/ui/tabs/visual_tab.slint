@@ -18,6 +18,8 @@ export global VisualData {
     in-out property <bool> show-logo;
     in-out property <bool> show-focus;
     in-out property <int> focus-thickness;
+    in-out property <bool> use-gradient;
+    in-out property <int> gradient-index;   // GradientDirection
     in property <bool> can-capture-size;
     in property <[ColorEntry]> colors;
 
@@ -65,6 +67,16 @@ export component VisualTab inherits Page {
 
     Section {
         title: Tr.t("Settings.Display.BackgroundSettings");
+        CheckBox { text: Tr.t("Settings.Display.BackgroundGradient"); checked <=> VisualData.use-gradient; }
+        Row {
+            label: Tr.t("Settings.Display.GradientDirection");
+            ComboBox {
+                width: 200px;
+                enabled: VisualData.use-gradient;
+                model: [Tr.t("Common.Vertical"), Tr.t("Common.Horizontal"), Tr.t("Common.Diagonal")];
+                current-index <=> VisualData.gradient-index;
+            }
+        }
         for entry[i] in VisualData.colors: ColorField {
             entry: entry;
             edited(text) => { VisualData.color-edited(i, text); }

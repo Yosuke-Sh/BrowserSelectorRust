@@ -125,6 +125,174 @@ fn esc_closes_the_picker_and_the_process_exits() {
     assert_eq!(p.wait_exit(10), 0);
 }
 
+// ---------------------------------------------------------------- appearance
+
+fn dwm_of(w: &Win) -> (i32, i32, i32) {
+    bs_win::dwm::query(w.hwnd).expect("DWM attributes")
+}
+
+#[test]
+fn backdrop_mode_maps_to_the_dwm_backdrop_type() {
+    let _g = serial();
+    // DWMSBT: 1 none, 2 main window (Mica), 3 transient (Acrylic), 4 tabbed (Mica Alt).
+    for (mode, glass, want) in [
+        (0, true, 2),
+        (1, true, 3),
+        (2, true, 4),
+        (3, true, 1),
+        (4, true, 1),
+        (0, false, 1), // EnableGlassEffect=false forces the opaque look
+    ] {
+        let sb = Sandbox::new(|a| {
+            a["BackdropMode"] = json!(mode);
+            a["EnableGlassEffect"] = json!(glass);
+        });
+        let mut p = sb.spawn(&[URL]);
+        let w = p.wait_main_window();
+        wait_for("DWM backdrop applied", 10, || {
+            (dwm_of(&w).0 == want).then_some(())
+        });
+    }
+}
+
+#[test]
+fn theme_and_corner_settings_reach_dwm() {
+    let _g = serial();
+    // Corner preference: 1 do not round, 2 round, 3 round small.
+    for (theme, radius, dark, corner) in [(1, 0.0, 1, 1), (0, 4.0, 0, 3), (0, 12.0, 0, 2)] {
+        let sb = Sandbox::new(|a| {
+            a["ThemeMode"] = json!(theme);
+            a["WindowCornerRadius"] = json!(radius);
+        });
+        let mut p = sb.spawn(&[URL]);
+        let w = p.wait_main_window();
+        wait_for("DWM attributes applied", 10, || {
+            let (_, d, c) = dwm_of(&w);
+            (d == dark && c == corner).then_some(())
+        });
+    }
+}
+
+#[test]
+fn window_opacity_makes_the_window_layered_only_below_one() {
+    let _g = serial();
+    for (opacity, want) in [(1.0, None), (0.6, Some(153u8)), (0.0, Some(77))] {
+        let sb = Sandbox::new(|a| a["WindowOpacity"] = json!(opacity));
+        let mut p = sb.spawn(&[URL]);
+        let w = p.wait_main_window();
+        sleep_ms(600);
+        let ex = p.windows().into_iter().find(|x| x.hwnd == w.hwnd).unwrap();
+        assert_eq!(ex.ex_style & 0x0008_0000 != 0, want.is_some(), "{opacity}");
+        assert_eq!(w.layered_alpha(), want, "opacity {opacity}");
+    }
+}
+
+#[test]
+fn initial_window_size_is_honored() {
+    let _g = serial();
+    let sb = Sandbox::with_visual(
+        |_| {},
+        |v| {
+            v["InitialWindowWidth"] = json!(560);
+            v["InitialWindowHeight"] = json!(340);
+        },
+    );
+    let mut p = sb.spawn(&[URL]);
+    let w = p.wait_main_window();
+    sleep_ms(600);
+    let (cw, ch) = w.client_size();
+    let s = w.scale();
+    assert!((f64::from(cw) - 560.0 * s).abs() <= 2.0, "{cw} at {s}");
+    assert!((f64::from(ch) - 340.0 * s).abs() <= 2.0, "{ch} at {s}");
+}
+
+/// Client-area pixel colors of an opaque picker: theme, custom color and gradient.
+#[test]
+fn opaque_picker_paints_theme_custom_and_gradient_backgrounds() {
+    let _g = serial();
+    let near = |got: (u8, u8, u8), want: (u8, u8, u8)| {
+        let d = |a: u8, b: u8| i32::from(a).abs_diff(i32::from(b));
+        d(got.0, want.0) <= 3 && d(got.1, want.1) <= 3 && d(got.2, want.2) <= 3
+    };
+    // A margin spot with no content: bottom left, away from the tiles and the gear.
+    let bottom_left = |w: &Win| (6, w.client_size().1 - 6);
+    let cases = [
+        ("light", 0, json!({}), (0xFA, 0xFA, 0xFA)),
+        ("dark", 1, json!({}), (0x20, 0x20, 0x26)),
+        (
+            "custom",
+            0,
+            json!({"BackgroundColor": "#336699"}),
+            (0x33, 0x66, 0x99),
+        ),
+    ];
+    for (name, theme, visual, want) in cases {
+        let sb = Sandbox::with_visual(
+            |a| {
+                a["BackdropMode"] = json!(4); // opaque: the pixels are ours, not the backdrop's
+                a["ThemeMode"] = json!(theme);
+            },
+            |v| {
+                for (k, x) in visual.as_object().unwrap() {
+                    v[k] = x.clone();
+                }
+            },
+        );
+        let mut p = sb.spawn(&[URL]);
+        let w = p.wait_main_window();
+        sleep_ms(700);
+        let shot = w.capture();
+        let (x, y) = bottom_left(&w);
+        let got = w.pixel(&shot, x, y);
+        assert!(near(got, want), "{name}: {got:?} vs {want:?}");
+    }
+
+    // Vertical gradient red -> blue: red on top, blue at the bottom.
+    let sb = Sandbox::with_visual(
+        |a| a["BackdropMode"] = json!(4),
+        |v| {
+            v["UseBackgroundGradient"] = json!(true);
+            v["GradientStartColor"] = json!("#FF0000");
+            v["GradientEndColor"] = json!("#0000FF");
+            v["GradientDirection"] = json!(0);
+        },
+    );
+    let mut p = sb.spawn(&[URL]);
+    let w = p.wait_main_window();
+    sleep_ms(700);
+    let shot = w.capture();
+    let top = w.pixel(&shot, 6, 6);
+    let bottom = w.pixel(&shot, 6, bottom_left(&w).1);
+    assert!(top.0 > 200 && top.2 < 60, "top {top:?}");
+    assert!(bottom.2 > 200 && bottom.0 < 60, "bottom {bottom:?}");
+}
+
+#[test]
+fn picker_with_gradient_and_shadows_stays_under_35_mb() {
+    if cfg!(debug_assertions) {
+        eprintln!("skipped: memory is only meaningful for release builds");
+        return;
+    }
+    let _g = serial();
+    let sb = Sandbox::with_visual(
+        |_| {},
+        |v| {
+            v["UseBackgroundGradient"] = json!(true);
+            v["GradientStartColor"] = json!("#223355");
+            v["GradientEndColor"] = json!("#552233");
+            v["GradientDirection"] = json!(2);
+            v["TileElevationStyle"] = json!(1);
+            v["ShowLogo"] = json!(true);
+        },
+    );
+    let mut p = sb.spawn(&[URL]);
+    let _w = p.wait_main_window();
+    sleep_ms(2500);
+    let mb = p.private_bytes() as f64 / 1_048_576.0;
+    eprintln!("picker with gradient + shadows + logo: Private = {mb:.1} MB");
+    assert!(mb < 35.0, "Private = {mb:.1} MB");
+}
+
 // ---------------------------------------------------------------- settings window
 
 #[test]

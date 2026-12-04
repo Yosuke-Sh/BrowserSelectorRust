@@ -1,9 +1,9 @@
-import { Theme } from "theme.slint";
+import { Theme, Look } from "theme.slint";
 import { BrowserTile, BrowserItem } from "components/browser_tile.slint";
 import { UrlBox } from "components/url_box.slint";
 
 // Rust needs these names: the model item type, the Theme global and the tray component.
-export { BrowserItem, Theme }
+export { BrowserItem, Theme, Look }
 export { Tray } from "tray.slint";
 
 export component Picker inherits Window {
@@ -17,6 +17,7 @@ export component Picker inherits Window {
     in property <bool> show-url-input: true;
     in property <bool> show-browser-name: true;
     in property <bool> show-focus: true;
+    in property <bool> show-logo;
     in property <bool> on-top: true;          // AlwaysOnTop
     in property <bool> frameless: true;       // ShowTitleBar=false: no system title bar, drag by background
     in property <bool> backdrop-active;       // DWM Mica/Acrylic is on: draw nothing behind the content
@@ -37,7 +38,7 @@ export component Picker inherits Window {
     callback open-settings;                   // gear button (same as Ctrl+,)
 
     // `Window` background shows through where nothing is drawn; transparent lets Mica through.
-    background: root.backdrop-active ? transparent : Theme.window-bg;
+    background: root.backdrop-active && !Look.bg-custom ? transparent : Look.bg;
     no-frame: root.frameless;
     always-on-top: root.on-top;
     preferred-width: root.initial-width;
@@ -48,7 +49,15 @@ export component Picker inherits Window {
     // Layout numbers shared by the grid below.
     property <length> cell-w: root.tile-width + 2 * Theme.tile-margin;
     property <length> cell-h: root.tile-height + 2 * Theme.tile-margin;
-    property <length> grid-y: root.show-url-input ? 112px : 68px;
+    // The optional logo banner (52px high) pushes everything below the title down.
+    property <length> head: root.show-logo ? 36px : 0px;
+    property <length> grid-y: (root.show-url-input ? 112px : 68px) + root.head;
+
+    if Look.gradient: Rectangle {
+        width: root.width;
+        height: root.height;
+        background: @linear-gradient(Look.grad-angle, Look.grad-start 0%, Look.grad-end 100%);
+    }
 
     // Mouse movement anywhere (tiles report their own, see BrowserTile.moved).
     TouchArea {
@@ -73,13 +82,23 @@ export component Picker inherits Window {
             }
         }
 
+        if root.show-logo: Image {
+            source: @image-url("../../../assets/images/logo-small.png");
+            x: Theme.padding;
+            y: 10px;
+            height: 52px;
+            width: 52px * 6.15;
+            image-fit: contain;
+            horizontal-alignment: left;
+        }
         Text {
             text: root.title-text;
-            color: Theme.text;
+            color: Look.message;
             font-size: 18px;
-            x: Theme.padding;
-            y: 20px;
-            width: root.width - 2 * Theme.padding - 40px;
+            x: root.show-logo ? Theme.padding + 52px * 6.15 + 12px : Theme.padding;
+            y: root.show-logo ? 10px + (52px - self.height) / 2 : 20px;
+            width: root.width - self.x - Theme.padding - 40px;
+            horizontal-alignment: root.show-logo ? right : left;
             overflow: elide;
         }
 
@@ -94,7 +113,7 @@ export component Picker inherits Window {
             background: Theme.accent;
             Text {
                 text: root.countdown;
-                color: white;
+                color: Theme.on-accent;
                 font-size: 14px;
                 font-weight: 700;
             }
@@ -102,7 +121,7 @@ export component Picker inherits Window {
 
         if root.show-url-input: UrlBox {
             x: Theme.padding;
-            y: 60px;
+            y: 60px + root.head;
             width: root.width - 2 * Theme.padding;
             text <=> root.url;
             placeholder: root.url-placeholder;

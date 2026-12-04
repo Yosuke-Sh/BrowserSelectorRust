@@ -23,9 +23,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKey
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GCLP_HICON, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW,
-    GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
-    GetWindowThreadProcessId, ICON_BIG, ICON_SMALL, IsWindowVisible, PostMessageW, SendMessageW,
-    WM_CHAR, WM_GETICON, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    GetClientRect, GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW,
+    GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL, IsWindowVisible,
+    LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR, WM_GETICON, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
 };
 use windows::core::BOOL;
 
@@ -75,6 +76,11 @@ pub struct Sandbox {
 impl Sandbox {
     /// `tweak` edits `appsettings.json` (the fixture with the safe defaults already applied).
     pub fn new(tweak: impl FnOnce(&mut Value)) -> Self {
+        Self::with_visual(tweak, |_| {})
+    }
+
+    /// Same, and `visual` edits `visualsettings.json` too.
+    pub fn with_visual(tweak: impl FnOnce(&mut Value), visual: impl FnOnce(&mut Value)) -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
         let tag = format!(
             "bs-e2e-{}-{}",
@@ -102,7 +108,9 @@ impl Sandbox {
         app["CheckForUpdates"] = json!(false);
         tweak(&mut app);
         write("appsettings.json", &app);
-        write("visualsettings.json", &read("visualsettings.json"));
+        let mut vis = read("visualsettings.json");
+        visual(&mut vis);
+        write("visualsettings.json", &vis);
         write("logsettings.json", &read("logsettings.json"));
         write("urlrules.json", &json!([])); // no rule may launch anything
 
@@ -358,6 +366,37 @@ impl Win {
             ReleaseDC(None, screen);
             (px, w as usize)
         }
+    }
+
+    /// Layered-window alpha, if the window is layered with `LWA_ALPHA`.
+    pub fn layered_alpha(&self) -> Option<u8> {
+        let (mut alpha, mut flags) = (0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+        // SAFETY: valid out pointers; fails for windows that are not layered.
+        unsafe {
+            GetLayeredWindowAttributes(self.h(), None, Some(&mut alpha), Some(&mut flags)).ok()?;
+        }
+        (flags.0 & 2 != 0).then_some(alpha) // LWA_ALPHA
+    }
+
+    /// DPI scale of the window (1.0 = 96 dpi).
+    pub fn scale(&self) -> f64 {
+        // SAFETY: plain query.
+        f64::from(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(self.h()) }) / 96.0
+    }
+
+    /// RGB of the pixel at client coordinates `(x, y)` of a [`capture`](Self::capture).
+    pub fn pixel(&self, shot: &(Vec<u8>, usize), x: i32, y: i32) -> (u8, u8, u8) {
+        let (data, width) = shot;
+        let mut r = RECT::default();
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        // SAFETY: valid out pointers on a window of the child process.
+        unsafe {
+            GetWindowRect(self.h(), &mut r).unwrap();
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(self.h(), &mut pt);
+        }
+        let (px, py) = ((pt.x - r.left + x) as usize, (pt.y - r.top + y) as usize);
+        let i = (py * width + px) * 4;
+        (data[i + 2], data[i + 1], data[i]) // BGRA
     }
 
     pub fn is_foreground(&self) -> bool {

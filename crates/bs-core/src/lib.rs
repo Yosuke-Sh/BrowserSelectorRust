@@ -1,5 +1,6 @@
 //! Pure logic for BrowserSelector (no Windows dependencies).
 
+pub mod appearance;
 pub mod cli;
 pub mod i18n;
 pub mod layout;

@@ -1,21 +1,44 @@
 // Shared colors and sizes, like a XAML ResourceDictionary.
 // A `global` is a singleton: any .slint file can read `Theme.x`, and Rust can set its `in` properties.
-// Tile colors are opaque on purpose: the software renderer composites alpha against black
-// (see PLAN.md, Phase 0), so translucent tiles would not show the Mica backdrop anyway.
+// The software renderer has no alpha channel (PLAN.md, Phase 0): translucent colors would blend
+// with black, so every color here is opaque. Values are the WPF Tokens.Light/Dark.xaml ones;
+// bs-core `appearance.rs` repeats those it needs for blending (a bs-app test keeps them in sync).
 export global Theme {
     // Set from Rust (AppSettings.ThemeMode, or the system setting).
     in property <bool> dark: false;
 
-    out property <color> window-bg: dark ? #202020 : #f3f3f3;
-    out property <color> tile-bg: dark ? #2d2d2d : #ffffff;
-    out property <color> tile-hover: dark ? #3b3b3b : #e8eef7;
-    out property <color> tile-border: dark ? #444444 : #d6d6d6;
-    out property <color> input-bg: dark ? #2d2d2d : #ffffff;
-    out property <color> text: dark ? #ffffff : #1a1a1a;
-    out property <color> text-dim: dark ? #b4b4b4 : #5c5c5c;
-    out property <color> accent: #0078d4;
+    out property <color> window-bg: dark ? #202026 : #FAFAFA;
+    out property <color> tile-hover: dark ? #33445E : #E3F2FD;
+    out property <color> input-bg: dark ? #2A2A31 : #FAFAFA;
+    out property <color> border: dark ? #3C3C44 : #E0E0E0;
+    out property <color> text: dark ? #F0F0F0 : #212121;
+    out property <color> text-dim: dark ? #B0B0B8 : #666666;
+    out property <color> accent: dark ? #4DA3FF : #2196F3;
+    out property <color> on-accent: dark ? #0B0B0D : #FFFFFF;
     out property <color> error: dark ? #ff99a4 : #c42b1c;
 
     out property <length> padding: 20px;
     out property <length> tile-margin: 8px; // each side; bs-core layout assumes 16px in total
+}
+
+// Colors and shapes computed from VisualSettings by bs-core `appearance::resolve` (Rust sets them).
+export global Look {
+    in property <bool> bg-custom;           // user background; else transparent over a backdrop
+    in property <bool> gradient;
+    in property <color> bg: #FAFAFA;
+    in property <color> grad-start;
+    in property <color> grad-end;
+    in property <angle> grad-angle: 180deg;
+    in property <color> tile-bg: #ffffff;
+    in property <color> tile-hover: #E3F2FD;
+    in property <color> tile-fg: #212121;
+    in property <color> tile-dim: #666666;       // hotkey badge
+    in property <color> focus: #2196F3;
+    in property <color> message: #212121;
+    in property <color> shadow: #c8c8c8;
+    in property <color> bevel-light: #ffffff;
+    in property <color> bevel-dark: #000000;
+    in property <length> tile-radius: 8px;
+    in property <length> focus-thickness: 2px;
+    in property <int> elevation: 1;         // TileElevationStyle: 0 none, 1 shadow, 2 bevel, 3 outline
 }

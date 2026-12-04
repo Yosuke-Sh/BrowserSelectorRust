@@ -2,9 +2,12 @@
 //! (key handling, countdown) as plain functions.
 
 use crate::app;
+use bs_core::appearance::{self, Appearance};
 use bs_core::i18n::I18n;
 use bs_core::layout::{Direction, TILE_MARGIN_TOTAL, calculate_columns, move_index};
-use bs_core::model::{AppSettings, BackdropMode, Browser, ThemeMode, VisualSettings};
+use bs_core::model::{
+    AppSettings, BackdropMode, Browser, Color, ThemeMode, TileElevationStyle, VisualSettings,
+};
 use bs_core::settings_store::SettingsStore;
 use bs_win::dwm::{self, Corner};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -15,7 +18,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 use uuid::Uuid;
 
-use crate::ui::{BrowserItem, Picker, Theme};
+use crate::ui::{BrowserItem, Look, Picker, Theme};
 
 /// Hotkey labels by position: 1-9, then A-Z (same order as the WPF app).
 const BADGES: &str = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -272,6 +275,39 @@ pub fn load_icon(file: &str, index: i32) -> Image {
         .unwrap_or_default()
 }
 
+pub fn slint_color(c: Color) -> slint::Color {
+    slint::Color::from_argb_u8(c.a, c.r, c.g, c.b)
+}
+
+/// Pushes the resolved colors and shapes into the `Look` global.
+fn set_look(look: &Look<'_>, a: &Appearance, v: &VisualSettings) {
+    let (gs, ge, dir) = a.gradient.unwrap_or((a.bg, a.bg, Default::default()));
+    look.set_bg_custom(a.bg_custom);
+    look.set_gradient(a.gradient.is_some());
+    look.set_bg(slint_color(a.bg));
+    look.set_grad_start(slint_color(gs));
+    look.set_grad_end(slint_color(ge));
+    look.set_grad_angle(appearance::gradient_angle(dir));
+    look.set_tile_bg(slint_color(a.tile_bg));
+    look.set_tile_hover(slint_color(a.tile_hover));
+    look.set_tile_fg(slint_color(a.tile_fg));
+    look.set_tile_dim(slint_color(a.tile_dim));
+    look.set_focus(slint_color(a.focus));
+    look.set_message(slint_color(a.message));
+    look.set_shadow(slint_color(a.shadow));
+    look.set_bevel_light(slint_color(a.bevel_light));
+    look.set_bevel_dark(slint_color(a.bevel_dark));
+    let max_radius = v.browser_button_width.min(v.browser_button_height) / 2.0;
+    look.set_tile_radius(v.browser_button_corner_radius.clamp(0.0, max_radius) as f32);
+    look.set_focus_thickness(v.focus_thickness.clamp(1.0, 8.0) as f32);
+    look.set_elevation(match a.elevation {
+        TileElevationStyle::None => 0,
+        TileElevationStyle::Shadow => 1,
+        TileElevationStyle::Bevel => 2,
+        TileElevationStyle::Outline => 3,
+    });
+}
+
 fn tile_for(index: usize, browser: &Browser) -> BrowserItem {
     let icon_file = if browser.icon_path.trim().is_empty() {
         &browser.executable_path
@@ -312,6 +348,7 @@ struct Backdrop {
     dark: bool,
     corner: Corner,
     frameless: bool,
+    opacity: f64,
     debug_mem: bool,
 }
 
@@ -328,6 +365,7 @@ fn finish_show(ui: slint::Weak<Picker>, b: Backdrop, tries: u32) {
                 } else {
                     bs_win::window::disable_maximize(hwnd);
                 }
+                bs_win::window::set_opacity(hwnd, b.opacity);
                 if dwm::apply(hwnd, b.mode, b.dark, b.corner) {
                     picker.set_backdrop_active(true);
                 }
@@ -386,8 +424,17 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     ui.set_initial_height(height as f32);
     ui.set_tile_width(tile_w as f32);
     ui.set_tile_height(tile_h as f32);
-    ui.set_icon_size(
-        (visual.browser_icon_size * visual.icon_scale).clamp(16.0, tile_h - 24.0) as f32,
+    ui.set_icon_size(appearance::icon_px(
+        visual.browser_icon_size,
+        visual.icon_scale,
+        visual.show_browser_name,
+        tile_h,
+    ) as f32);
+    ui.set_show_logo(visual.show_logo);
+    set_look(
+        &ui.global::<Look>(),
+        &appearance::resolve(&visual, dark),
+        &visual,
     );
     ui.set_show_url_input(visual.show_url_input);
     ui.set_show_browser_name(visual.show_browser_name);
@@ -478,6 +525,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
             dark,
             corner: dwm::corner_for_radius(app_settings.window_corner_radius),
             frameless,
+            opacity: app_settings.window_opacity,
             debug_mem,
         },
         0,
@@ -559,6 +607,17 @@ mod tests {
         assert_eq!(press(",", true, false), KeyAction::Settings);
         assert_eq!(press("", false, false), KeyAction::Ignore);
         assert_eq!(press("ab", false, false), KeyAction::Ignore);
+    }
+
+    #[test]
+    fn theme_slint_repeats_the_rust_palette() {
+        let slint = include_str!("../ui/theme.slint").to_lowercase();
+        for p in [appearance::LIGHT, appearance::DARK] {
+            for c in [p.window, p.text, p.border, p.accent] {
+                let hex = c.to_hex().to_lowercase();
+                assert!(slint.contains(&hex), "{hex} missing from theme.slint");
+            }
+        }
     }
 
     #[test]

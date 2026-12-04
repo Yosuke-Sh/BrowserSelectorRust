@@ -5,8 +5,8 @@ use super::{Shared, State, open_log_folder, with};
 use crate::ui::{ColorEntry, GeneralData, LogData, SettingsWindow, UpdateData, VisualData};
 use bs_core::i18n::{I18n, supported_cultures};
 use bs_core::model::{
-    AppSettings, BackdropMode, Color, LogLevel, LogSettings, ThemeMode, TileElevationStyle,
-    VisualSettings,
+    AppSettings, BackdropMode, Color, GradientDirection, LogLevel, LogSettings, ThemeMode,
+    TileElevationStyle, VisualSettings,
 };
 use bs_core::settings_edit::{self, Invalid};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -37,6 +37,14 @@ fn elevation_from(i: i32) -> TileElevationStyle {
         2 => TileElevationStyle::Bevel,
         3 => TileElevationStyle::Outline,
         _ => TileElevationStyle::Shadow,
+    }
+}
+
+fn direction_from(i: i32) -> GradientDirection {
+    match i {
+        1 => GradientDirection::Horizontal,
+        2 => GradientDirection::Diagonal,
+        _ => GradientDirection::Vertical,
     }
 }
 
@@ -78,18 +86,22 @@ fn set_percent(field: &mut f64, percent: i32) {
     }
 }
 
-/// The five color fields, in the order shown. Index 0..=4 matches `color_slots`.
-const COLOR_LABELS: [&str; 5] = [
+/// The color fields, in the order shown. The indices match `color_slots`.
+const COLOR_LABELS: [&str; 7] = [
     "Settings.Display.BackgroundColor",
+    "Settings.Display.GradientStartColor",
+    "Settings.Display.GradientEndColor",
     "Settings.Display.ButtonBackgroundColor",
     "Settings.Display.ButtonTextColor",
     "Settings.Display.FocusColor",
     "Settings.Display.MessageTextColor",
 ];
 
-fn color_slots(v: &mut VisualSettings) -> [&mut Color; 5] {
+fn color_slots(v: &mut VisualSettings) -> [&mut Color; 7] {
     [
         &mut v.background_color,
+        &mut v.gradient_start_color,
+        &mut v.gradient_end_color,
         &mut v.browser_button_background_color,
         &mut v.browser_button_foreground_color,
         &mut v.focus_color,
@@ -173,6 +185,8 @@ pub fn load(ui: &SettingsWindow, st: &State) {
     d.set_show_url(v.show_url_input);
     d.set_show_logo(v.show_logo);
     d.set_show_focus(v.show_focus_indicator);
+    d.set_use_gradient(v.use_background_gradient);
+    d.set_gradient_index(v.gradient_direction as i32);
     d.set_focus_thickness(v.focus_thickness.round() as i32);
     d.set_colors(ModelRc::new(VecModel::from(color_entries(v, &st.i18n))));
 
@@ -236,6 +250,8 @@ pub fn read(
     v.show_url_input = d.get_show_url();
     v.show_logo = d.get_show_logo();
     v.show_focus_indicator = d.get_show_focus();
+    v.use_background_gradient = d.get_use_gradient();
+    v.gradient_direction = direction_from(d.get_gradient_index());
     set_number(&mut v.focus_thickness, d.get_focus_thickness());
 
     let g = ui.global::<LogData>();
@@ -311,6 +327,9 @@ mod tests {
         for i in 0..4 {
             assert_eq!(elevation_from(i) as i32, i);
         }
+        for i in 0..3 {
+            assert_eq!(direction_from(i) as i32, i);
+        }
         for i in 0..6 {
             assert_eq!(level_from(i) as i32, i);
         }
@@ -335,7 +354,16 @@ mod tests {
     #[test]
     fn colors_apply_all_or_nothing() {
         let mut v = VisualSettings::default();
-        let good = ["#112233", "#80FFFFFF", "#000000", "#0000FF", "#FFFFFF"].map(String::from);
+        let good = [
+            "#112233",
+            "#FF0000",
+            "#00FF00",
+            "#80FFFFFF",
+            "#000000",
+            "#0000FF",
+            "#FFFFFF",
+        ]
+        .map(String::from);
         apply_colors(&mut v, &good).unwrap();
         assert_eq!(v.background_color, Color::argb(255, 0x11, 0x22, 0x33));
         assert_eq!(
@@ -345,7 +373,7 @@ mod tests {
 
         let before = v.clone();
         let mut bad = good.clone();
-        bad[3] = "blue".into();
+        bad[5] = "blue".into();
         assert_eq!(apply_colors(&mut v, &bad), Err(Invalid::Color));
         assert_eq!(v, before);
     }
