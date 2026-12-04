@@ -649,3 +649,23 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 - 設定「更新」タブの見た目と 3 ボタンの実クリック（Slint のコンパイルと状態更新のコードのみ。ピッカーのバナーは画面キャプチャとクリックで確認済み）、ロケール 3 言語での文言の見た目（幅が狭いと文言が省略される）、バナーがタイルと重なる極小ウィンドウ。
 - 非常駐で元のコマンドラインを使う再起動（URL 付きで開いたピッカーからの更新）、トレイのバルーン通知（Slint 非対応のため未実装）。
 - 置換直後の旧 exe 削除ヘルパー（`self-replace` の `.__selfdelete__.exe`）は E2E で消えることを確認したが、ウイルス対策ソフトが介入する環境は未確認。
+
+
+## Phase 9 結果
+
+### 成果物
+- `installer/BrowserSelectorRust.iss`（UTF-8 BOM 付き。日本語/英語）、`scripts/build-installer.ps1`（cargo build → ISCC → `dist/`。版は `crates/bs-app/Cargo.toml`）、`scripts/package-release.ps1`（zip + インストーラ + `SHA256SUMS.txt` を `dist/` に生成。ローカルと CI 共通）、`scripts/update-winget-manifest.ps1 -Version x.y.z`（`packaging/winget/` のテンプレートに `dist/SHA256SUMS.txt` の値を埋めて `dist/winget/<ver>/` に出力）。`dist/` は gitignore。
+- インストーラ: **ユーザー単位（管理者権限なし）**、既定先 `%LOCALAPPDATA%\Programs\BrowserSelectorRust`、新 AppId `{06DFBE41-4A8D-4C77-9AD2-2C8156331EBF}`（変更禁止のコメント付き）、.NET チェックなし。タスク: デスクトップアイコン（オフ）、Windows 起動時に自動起動（オフ、`--enable-autostart`）、既定ブラウザ候補として登録（オン、`--register`）。完了ページの起動はサイレント時スキップ。`/SILENT`（アプリ内更新）のときだけ `--tray` で再起動、`/VERYSILENT` は起動しない。
+- 上書き更新: 同一 AppId。`PrepareToInstall` で `--quit` を送って終了を待ち、`CloseApplications` は保険。アンインストール: `--quit` → `--unregister` → `--disable-autostart`、`updates` キャッシュ削除。`%APPDATA%\BrowserSelectorRust` は確認ダイアログ（既定「いいえ」）で、サイレント時は必ず残す。
+- アプリ側に追加した CLI: `--enable-autostart` / `--disable-autostart`、`--quit`（パイプ経由で常駐側に終了を依頼。常駐がなければ何もしない）。ヘルプとテスト（cli 単体 + E2E 1 件）を追加。
+- `release.yml`: タグ `v*` → バージョン一致検査（タグ = Cargo.toml）→ choco で Inno Setup → `package-release.ps1` → `softprops/action-gh-release`（タグに `-` があれば prerelease）。
+- winget: `packaging/winget/YosukeSh.BrowserSelectorRust{,.installer,.locale.en-US}.yaml`（スキーマ 1.10.0、`InstallerType: inno`、`Scope: user`）。WPF リポジトリに winget マニフェストはなかったため識別子は新規。提出はしていない。
+- バージョン: workspace の全クレートを **0.9.0** に（リリース候補として 1.0.0 は Phase 10 で）。CHANGELOG.md と README のインストール節を追加。
+
+### 実機テスト（ユーザー環境で 1 回実施）
+- `/VERYSILENT /SUPPRESSMSGBOXES /DIR=%TEMP%\bsinst /TASKS=` で導入: ファイル 6 つ、HKCU の Uninstall キー、スタートメニューのフォルダを確認、`--print-version` は 0.9.0。
+- 常駐（`--tray`）中に同じインストーラで上書き: 常駐プロセスは終了コード 0 で終了し、置換成功。
+- `/TASKS=register,autostart` で登録・Run 値が作成され、`unins000.exe /VERYSILENT` で全削除（ファイル、Uninstall キー、ショートカット、Run 値、登録キー）。`%APPDATA%\BrowserSelectorRust` は残った。テスト中は `BS_REG_NAME` / `BS_INSTANCE_NAME` で名前を分け、実際の `BrowserSelectorRust` 登録キーには触れていない。
+
+### 未検証
+- 実際の GitHub 上での release.yml 実行（リポジトリ未作成）、choco での Inno Setup 導入、winget validate / 提出、対話モードの画面（言語選択・タスクページ・アンインストール確認ダイアログ）、更新からの `/SILENT` 実行、Program Files など書込不可パスへの導入。LICENSE ファイルがリポジトリに無く、winget の `License: MIT` は WPF 版に合わせた仮置き。

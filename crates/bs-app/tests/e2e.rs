@@ -460,6 +460,24 @@ fn register_and_unregister_flags_manage_the_browser_registration() {
 }
 
 #[test]
+fn autostart_flags_and_quit_flag() {
+    let _g = serial();
+    let sb = Sandbox::new(|_| {});
+    let name = &sb.reg_name;
+    assert_eq!(sb.spawn(&["--enable-autostart"]).wait_exit(15), 0);
+    assert!(bs_win::autostart::is_registered(name));
+    assert_eq!(sb.spawn(&["--disable-autostart"]).wait_exit(15), 0);
+    assert!(!bs_win::autostart::is_registered(name));
+    // --quit ends a resident instance; with none running it is a no-op.
+    let mut resident = sb.spawn(&["--tray"]);
+    sleep_ms(1500);
+    assert!(resident.running());
+    assert_eq!(sb.spawn(&["--quit"]).wait_exit(15), 0);
+    assert_eq!(resident.wait_exit(15), 0);
+    assert_eq!(sb.spawn(&["--quit"]).wait_exit(15), 0);
+}
+
+#[test]
 fn saving_settings_toggles_autostart_from_the_registry_state() {
     let _g = serial();
     let sb = Sandbox::new(|_| {});

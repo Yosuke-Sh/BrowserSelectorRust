@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: YosukeSh.BrowserSelectorRust
+PackageVersion: __VERSION__
+PackageLocale: en-US
+Publisher: Yosuke-Sh
+PublisherUrl: https://github.com/Yosuke-Sh
+PackageName: BrowserSelector (Rust)
+PackageUrl: https://github.com/Yosuke-Sh/BrowserSelectorRust
+License: MIT
+ShortDescription: Pick which browser opens each link. Lightweight Rust port of BrowserSelector.
+Tags:
+- browser
+- default-browser
+- url
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

@@ -15,6 +15,14 @@ URLを開くブラウザを選ぶ Windows 用ツールの Rust 移植版です�
 - **設定の場所**: `%APPDATA%\BrowserSelectorRust\`（`appsettings.json`、`browsers.json`、`urlrules.json`、`visualsettings.json`、`logs\`）。
 - `ShowTitleBar` が `true`（既定）なら通常のタイトルバー付き、`false` ならタイトルバーなし（背景をドラッグして移動）になります。
 
+## インストール
+
+- **インストーラ**: GitHub Releases の `BrowserSelectorRust-Setup-<バージョン>.exe` を実行します。管理者権限は不要で、`%LOCALAPPDATA%\Programs\BrowserSelectorRust` に入ります（アプリ内の自動更新がそのまま使えます）。タスクで「既定のブラウザ候補として登録」「Windows 起動時に自動起動」を選べます。上書きインストールで更新でき、アンインストール時に設定を削除するか確認します（サイレント時は残します）。
+- **ポータブル版**: `browser-selector-<バージョン>-x64.zip` を展開して `browser-selector.exe` を実行します。
+- **winget**: 公開後に `winget install YosukeSh.BrowserSelectorRust` を予定しています（マニフェストは `packaging/winget/`、`scripts/update-winget-manifest.ps1` で生成）。
+
+配布物の作成: `scripts/package-release.ps1`（`dist/` に zip・インストーラ・`SHA256SUMS.txt`。Inno Setup 6 が必要: `winget install JRSoftware.InnoSetup`）。
+
 ## ビルド
 
 `cargo build --release -p bs-app`（Visual Studio Build Tools の C++ が必要）。出力は `target\release\browser-selector.exe` です。

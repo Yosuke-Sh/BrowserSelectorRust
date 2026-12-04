@@ -3,7 +3,7 @@ name: Release
 # Push a tag vX.Y.Z (or vX.Y.Z-beta.1: marked as a prerelease) to publish a release.
 # Asset layout (what the in-app updater expects, see crates/bs-core/src/update.rs):
 #   browser-selector-X.Y.Z-x64.zip         browser-selector.exe
-#   BrowserSelectorRust-Setup-X.Y.Z.exe    installer (Phase 9, not built yet)
+#   BrowserSelectorRust-Setup-X.Y.Z.exe    Inno Setup installer (per-user)
 #   SHA256SUMS.txt                         "<hex>  <file name>" per asset
 
 on:
@@ -40,29 +40,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build
-        run: cargo build --release -p bs-app
-
-      - name: Package
+      - name: Install Inno Setup
         shell: pwsh
         run: |
-          $v = '${{ steps.version.outputs.VERSION }}'
-          New-Item -ItemType Directory -Force release-artifacts | Out-Null
-          Compress-Archive -Path target/release/browser-selector.exe -DestinationPath "release-artifacts/browser-selector-$v-x64.zip" -Force
-
-      # TODO(Phase 9): build BrowserSelectorRust-Setup-$v.exe with Inno Setup into
-      # release-artifacts/ here, before the checksums are generated.
-
-      - name: SHA256SUMS.txt
-        shell: pwsh
-        run: |
-          Push-Location release-artifacts
-          $lines = Get-ChildItem -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | ForEach-Object {
-            "$((Get-FileHash -Algorithm SHA256 -Path $_.Name).Hash.ToLower())  $($_.Name)"
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
           }
-          $lines | Set-Content -Path SHA256SUMS.txt -Encoding utf8NoBOM
-          Get-Content SHA256SUMS.txt
-          Pop-Location
+
+      # Builds the exe, the installer, the zip and SHA256SUMS.txt into dist/.
+      - name: Build and package
+        shell: pwsh
+        run: ./scripts/package-release.ps1
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -71,6 +59,6 @@ jobs:
           prerelease: ${{ steps.version.outputs.PRERELEASE }}
           generate_release_notes: true
           files: |
-            release-artifacts/*.zip
-            release-artifacts/*.exe
-            release-artifacts/SHA256SUMS.txt
+            dist/*.zip
+            dist/*.exe
+            dist/SHA256SUMS.txt

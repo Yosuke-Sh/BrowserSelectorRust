@@ -21,6 +21,9 @@ BrowserSelector - 複数ブラウザ選択・起動ツール
   --settings              設定画面だけを開きます
   --register              既定のブラウザ候補として現在のユーザーに登録します
   --unregister            その登録を解除します
+  --enable-autostart      Windows 起動時に自動起動（--tray）するよう登録します
+  --disable-autostart     その自動起動を解除します
+  --quit                  実行中のインスタンスを終了します
   --test-mode             テストモードで起動します
   -h, --help              このヘルプを表示します
   -v, --version           バージョン情報を表示します";
@@ -39,6 +42,11 @@ pub struct Options {
     /// Register / unregister as a per-user browser, then exit.
     pub register: bool,
     pub unregister: bool,
+    /// Add / remove the Run value, then exit.
+    pub enable_autostart: bool,
+    pub disable_autostart: bool,
+    /// Ask the running instance to exit (used by the installer).
+    pub quit: bool,
     pub show_help: bool,
     pub show_version: bool,
     pub test_mode: bool,
@@ -76,6 +84,9 @@ where
             Long("settings") => opts.settings = true,
             Long("register") => opts.register = true,
             Long("unregister") => opts.unregister = true,
+            Long("enable-autostart") => opts.enable_autostart = true,
+            Long("disable-autostart") => opts.disable_autostart = true,
+            Long("quit") => opts.quit = true,
             Long("test-mode") => opts.test_mode = true,
             Long("auto-launch") => {
                 opts.auto_launch = true;
@@ -221,6 +232,7 @@ mod tests {
         assert!(p(&["-t"]).tray);
         assert!(p(&["--settings"]).settings);
         assert!(p(&["--register"]).register && p(&["--unregister"]).unregister);
+        assert!(p(&["--enable-autostart"]).enable_autostart && p(&["--quit"]).quit);
         assert!(p(&["-h"]).show_help && p(&["--help"]).show_help);
         assert!(p(&["-v"]).show_version && p(&["--version"]).show_version);
     }

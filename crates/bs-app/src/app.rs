@@ -463,12 +463,27 @@ pub fn run() -> ExitCode {
         };
     }
 
+    if opts.enable_autostart || opts.disable_autostart {
+        return match integration::set_autostart(opts.enable_autostart) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                message_box::error(None, APP_NAME, &e.to_string());
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     // Fast path: a second process hands its command line over and leaves, before anything
     // heavy (Slint, settings) is initialised. The handler only runs in the primary.
     let on_message = |message: String| {
         let _ = slint::invoke_from_event_loop(move || {
+            let opts = cli::parse(ipc::decode(&message));
+            if opts.quit {
+                let _ = slint::quit_event_loop();
+                return;
+            }
             with_app(|app| {
-                app.launch(cli::parse(ipc::decode(&message)));
+                app.launch(opts);
             });
         });
     };
@@ -491,6 +506,8 @@ pub fn run() -> ExitCode {
                 }
             };
         }
+        // `--quit` with nothing running: nothing to do.
+        Ok(Instance::Primary(_)) if opts.quit => return ExitCode::SUCCESS,
         Ok(Instance::Primary(p)) => Some(p),
         // Without the slot we still work, just not as a single instance.
         Err(_) => None,

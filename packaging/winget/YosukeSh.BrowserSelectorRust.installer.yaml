@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: YosukeSh.BrowserSelectorRust
+PackageVersion: __VERSION__
+InstallerType: inno
+Scope: user
+MinimumOSVersion: 10.0.17763.0
+UpgradeBehavior: install
+ReleaseDate: __DATE__
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/Yosuke-Sh/BrowserSelectorRust/releases/download/v__VERSION__/BrowserSelectorRust-Setup-__VERSION__.exe
+  InstallerSha256: __SHA256__
+ManifestType: installer
+ManifestVersion: 1.10.0
