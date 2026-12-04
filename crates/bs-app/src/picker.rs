@@ -227,7 +227,7 @@ impl Session {
                     ui.set_focused_index(i as i32);
                 }
             }
-            KeyAction::Settings => log::info!("settings not yet implemented"),
+            KeyAction::Settings => app::open_settings_folder(),
             KeyAction::Ignore => return false,
         }
         true
@@ -307,6 +307,7 @@ struct Backdrop {
     mode: BackdropMode,
     dark: bool,
     corner: Corner,
+    frameless: bool,
     debug_mem: bool,
 }
 
@@ -318,6 +319,11 @@ fn finish_show(ui: slint::Weak<Picker>, b: Backdrop, tries: u32) {
         let Some(picker) = ui.upgrade() else { return };
         match native_hwnd(&picker) {
             Some(hwnd) => {
+                if b.frameless {
+                    bs_win::window::remove_caption_buttons(hwnd);
+                } else {
+                    bs_win::window::disable_maximize(hwnd);
+                }
                 if dwm::apply(hwnd, b.mode, b.dark, b.corner) {
                     picker.set_backdrop_active(true);
                 }
@@ -368,6 +374,8 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     let dark = is_dark(app_settings.theme_mode);
 
     let ui = Picker::new()?;
+    let frameless = !app_settings.show_title_bar;
+    ui.set_frameless(frameless); // before show(): the window is created with these decorations
     ui.global::<Theme>().set_dark(dark);
     ui.set_initial_width(width as f32);
     ui.set_initial_height(height as f32);
@@ -446,6 +454,12 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     } else {
         BackdropMode::Opaque
     };
+    let weak = ui.as_weak();
+    ui.on_drag_window(move || {
+        if let Some(hwnd) = weak.upgrade().as_ref().and_then(native_hwnd) {
+            bs_win::window::start_drag(hwnd);
+        }
+    });
     ui.window().on_close_requested(|| {
         app::request_close();
         slint::CloseRequestResponse::KeepWindowShown
@@ -457,6 +471,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
             mode,
             dark,
             corner: dwm::corner_for_radius(app_settings.window_corner_radius),
+            frameless,
             debug_mem,
         },
         0,

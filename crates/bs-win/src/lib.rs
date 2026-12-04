@@ -10,5 +10,7 @@ pub mod monitor;
 pub mod protocol;
 mod reg;
 pub mod registry;
+pub mod shell;
 pub mod single_instance;
 pub mod theme;
+pub mod window;

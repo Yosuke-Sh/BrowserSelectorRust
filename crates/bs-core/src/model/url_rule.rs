@@ -61,29 +61,29 @@ impl UrlRule {
     }
 }
 
-/// Port of the C# wildcard matcher, quirks included:
-/// - a lone leading `*` means "ends with", even for `*x*`;
-/// - a trailing `*` means "starts with the pattern minus its last char" (so `a*b*` needs a literal `*`);
-/// - otherwise the pieces between `*` must appear in order, unanchored at both ends.
+/// Anchored glob: `*` matches any sequence (including empty), everything else literally.
+/// Intentionally differs from the C# matcher, whose `*` handling was inconsistent.
 fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let parts: Vec<&str> = pattern.split('*').filter(|p| !p.is_empty()).collect();
-    match parts.as_slice() {
-        [] => return true,
-        [only] if pattern.starts_with('*') => return text.ends_with(only),
-        [only] if pattern.ends_with('*') => return text.starts_with(only),
-        _ => {}
-    }
-    if let Some(prefix) = pattern.strip_suffix('*') {
-        return text.starts_with(prefix);
-    }
-    let mut rest = text;
-    for part in parts {
-        match rest.find(part) {
-            Some(i) => rest = &rest[i + part.len()..],
-            None => return false,
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    let (mut pi, mut ti) = (0, 0);
+    // Last `*` seen and the text position it currently covers up to (for backtracking).
+    let mut star: Option<(usize, usize)> = None;
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == '*' {
+            star = Some((pi, ti));
+            pi += 1;
+        } else if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if let Some((sp, st)) = star {
+            pi = sp + 1;
+            ti = st + 1;
+            star = Some((sp, st + 1));
+        } else {
+            return false;
         }
     }
-    true
+    p[pi..].iter().all(|&c| c == '*')
 }
 
 #[cfg(test)]
@@ -125,20 +125,35 @@ mod tests {
     }
 
     #[test]
-    fn wildcard_quirks() {
+    fn wildcards_are_anchored_globs() {
         assert!(rule("*").is_match("anything"));
         assert!(rule("**").is_match("anything"));
         assert!(rule("*.com").is_match("a.com"));
         assert!(rule("github.com/*").is_match("github.com/foo"));
-        // `*x*` is treated as "ends with x".
+        assert!(rule("github.com/*").is_match("github.com/"));
+        assert!(rule("*google*").is_match("https://www.google.com/search"));
         assert!(rule("*foo*").is_match("barfoo"));
-        assert!(!rule("*foo*").is_match("foobar"));
-        // `a*b*` compares the prefix `a*b` literally.
-        assert!(!rule("a*b*").is_match("axxbxx"));
-        // Middle wildcards are unanchored.
-        assert!(rule("a*b").is_match("xxaxxbxx"));
-        assert!(!rule("a*b").is_match("bxxa"));
+        assert!(rule("*foo*").is_match("foobar"));
+        assert!(!rule("*foo*").is_match("bar"));
+        assert!(rule("a*b*").is_match("axxbyy"));
+        assert!(rule("a*b*").is_match("ab"));
+        assert!(!rule("a*b*").is_match("bxxa"));
+        assert!(rule("a*b").is_match("axxb"));
+        assert!(!rule("a*b").is_match("xxaxxbxx"));
+        assert!(!rule("a*b").is_match("axxbc"));
         assert!(rule("a*b*c").is_match("a-b-c"));
+        assert!(rule("a*a*a").is_match("aaa"));
+        assert!(!rule("a*a*a").is_match("aa"));
+    }
+
+    #[test]
+    fn subdomain_wildcard_is_not_fooled() {
+        let r = rule("*.example.com");
+        assert!(r.is_match_url(&url("https://www.example.com")));
+        assert!(!r.is_match_url(&url("https://example.com")));
+        assert!(!r.is_match_url(&url("https://example.com.evil.net")));
+        assert!(rule("example.com").is_match_url(&url("https://example.com/x")));
+        assert!(!rule("example.com").is_match_url(&url("https://www.example.com")));
     }
 
     #[test]

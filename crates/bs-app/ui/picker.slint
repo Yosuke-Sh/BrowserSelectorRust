@@ -17,6 +17,7 @@ export component Picker inherits Window {
     in property <bool> show-url-input: true;
     in property <bool> show-browser-name: true;
     in property <bool> show-focus: true;
+    in property <bool> frameless: true;       // ShowTitleBar=false: no system title bar, drag by background
     in property <bool> backdrop-active;       // DWM Mica/Acrylic is on: draw nothing behind the content
     in property <length> tile-width: 120px;
     in property <length> tile-height: 90px;
@@ -30,11 +31,12 @@ export component Picker inherits Window {
     // ---- events to Rust ----
     callback launch(int /* index */, bool /* keep window open */);
     callback key(string /* text */, bool /* ctrl */, bool /* shift */) -> bool;
+    callback drag-window;                     // frameless: start moving the window
     callback activity;                        // any user interaction (cancels the countdown)
 
     // `Window` background shows through where nothing is drawn; transparent lets Mica through.
     background: root.backdrop-active ? transparent : Theme.window-bg;
-    no-frame: true;
+    no-frame: root.frameless;
     always-on-top: true;
     preferred-width: root.initial-width;
     preferred-height: root.initial-height;
@@ -49,6 +51,9 @@ export component Picker inherits Window {
     TouchArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.move { root.activity(); }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.frameless {
+                root.drag-window();
+            }
         }
     }
 

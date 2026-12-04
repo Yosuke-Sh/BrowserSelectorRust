@@ -439,3 +439,24 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 - トレイアイコン自体の表示、右クリックメニューの見た目、左クリックでの表示、メニューの「終了」クリック（このセッションでは画面操作不可。トレイ用の隠しウィンドウ `SlintSystemTrayWindow` が作られることまでは確認）。「終了」経路のコード（`quit_event_loop` → drop）は非常駐の終了と同じ。
 - 設定ファイルが開閉中に書き換えられた場合の動作（毎回読み直すコード経路のみ）。マルチモニタ/ハイDPI、エクスプローラーの再起動後のアイコン復帰。
 - 外部URLハンドラ登録（Phase 7）経由の実運用での転送。
+
+
+## Phase 4.5 結果
+
+実施日: 2026-12-05 / 手動テストのフィードバック対応。`cargo fmt --check`, `clippy --workspace --all-targets -D warnings`, `cargo test --workspace` 成功。
+
+### 1. キャプションボタン（`ShowTitleBar` 対応）
+- 原因: `DwmExtendFrameIntoClientArea(-1)` を適用した窓に WS_SYSMENU 等が残り、DWM が最小化/最大化/閉じるを描画していたが、Slint の no-frame 窓は当たり判定を持たないため押せなかった。
+- `ShowTitleBar=true`（C# 既定）: Slint `no-frame: false` の通常のタイトルバー付き窓。Mica はタイトルバー部分にも掛かる（PrintWindow で確認）。ピッカーに最大化は不要なので `WS_MAXIMIZEBOX` を外し、最小化と閉じるのみ有効（スクリーンショットで最大化がグレー表示）。`WM_SYSCOMMAND/SC_CLOSE` でプロセスが終了することも確認。
+- `ShowTitleBar=false`: no-frame のまま `WS_SYSMENU/MINIMIZEBOX/MAXIMIZEBOX` を `bs-win::window::remove_caption_buttons` で除去。ボタンは描画されず、Mica・角丸・Esc は維持。C# は上端36pxを `WindowChrome.CaptionHeight` でドラッグ可能にしていたため、こちらは背景の左ボタン押下で `ReleaseCapture` + `WM_NCLBUTTONDOWN(HTCAPTION)` を送り移動できるようにした（`bs-win::window::start_drag`）。ドラッグ自体は自動テストできず未検証。
+- C# の「タイトルバーなし時のハンバーガーメニュー」は未実装（YAGNI）。
+
+### 2. 設定
+- トレイメニュー「設定フォルダを開く」と `Ctrl+,` で `%APPDATA%\BrowserSelectorRust\` を Explorer で開く（暫定。`bs-win::shell::open`、i18n キー `TrayMenu.OpenSettingsFolder` を3言語に追加）。Phase 6 で設定ウィンドウに置換する。
+
+### 3. `--tray` / `-t`
+- その実行だけ常駐モードを強制し、URL がなければピッカーを出さずトレイで待機。URL があればピッカーを表示して常駐。`--help` に追記、`README.md` に「使い方」を追加。
+
+### 4. ワイルドカード（C# と意図的に異なる）
+- `UrlRule` の `*` を「任意の列（空を含む）」、全体一致・大文字小文字無視の単純な glob に変更（正規表現なし、新規依存なし）。C# の癖（`*x*` が「末尾一致」、`a*b*` が一致しない、中間 `*` が非アンカー）は **意図的に移植しない**。全URL → ホスト → ホスト+パスの評価順は不変。例: `*.example.com` は `www.example.com` に一致し `example.com` や `example.com.evil.net` には一致しない。Phase 1 の「移植したC#の癖」のワイルドカード項は本節で上書き。
+

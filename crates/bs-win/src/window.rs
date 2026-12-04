@@ -1,0 +1,57 @@
+//! Window style tweaks and dragging for the picker's own HWND.
+
+use std::ffi::c_void;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetWindowLongPtrW, HTCAPTION, PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCLBUTTONDOWN,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+};
+
+fn hwnd(raw: isize) -> HWND {
+    HWND(raw as *mut c_void)
+}
+
+/// Removes the given WS_* style bits and redraws the frame.
+fn clear_style(raw: isize, bits: u32) {
+    let h = hwnd(raw);
+    // SAFETY: plain style read/write and a frame refresh on the caller's own window.
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        SetWindowLongPtrW(h, GWL_STYLE, style & !(bits as isize));
+        let _ = SetWindowPos(
+            h,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+/// Frameless picker: no system menu / minimize / maximize, so DWM draws no caption buttons.
+pub fn remove_caption_buttons(raw: isize) {
+    clear_style(raw, WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
+}
+
+/// Decorated picker: keep minimize and close, drop maximize (a picker has no use for it).
+pub fn disable_maximize(raw: isize) {
+    clear_style(raw, WS_MAXIMIZEBOX.0);
+}
+
+/// Starts the system move loop, as if the caption had been pressed (call on mouse down).
+pub fn start_drag(raw: isize) {
+    // SAFETY: releases our mouse capture, then posts the caption-click message to the window.
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = PostMessageW(
+            Some(hwnd(raw)),
+            WM_NCLBUTTONDOWN,
+            WPARAM(HTCAPTION as usize),
+            LPARAM(0),
+        );
+    }
+}

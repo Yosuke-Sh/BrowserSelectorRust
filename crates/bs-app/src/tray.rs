@@ -25,10 +25,10 @@ pub fn create(i18n: &I18n) -> Result<Tray, slint::PlatformError> {
     tray.set_tray_icon(app_icon());
     tray.set_tray_tooltip("BrowserSelector".into());
     tray.set_open_text(i18n.get("TrayMenu.Show").into());
-    tray.set_settings_text(i18n.get("TrayMenu.Settings").into());
+    tray.set_settings_text(i18n.get("TrayMenu.OpenSettingsFolder").into());
     tray.set_exit_text(i18n.get("TrayMenu.Exit").into());
     tray.on_open(app::open_from_tray);
-    tray.on_settings(|| log::info!("settings not yet implemented"));
+    tray.on_settings(app::open_settings_folder);
     tray.on_exit(|| {
         let _ = slint::quit_event_loop();
     });

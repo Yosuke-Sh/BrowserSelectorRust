@@ -60,6 +60,11 @@ pub fn decide(
     let url = opts.url.as_deref().filter(|u| !u.trim().is_empty());
     let mut enabled = browsers.iter().filter(|b| b.is_enabled);
 
+    // `--tray` without a URL: just sit in the tray.
+    if opts.tray && url.is_none() {
+        return Startup::Nothing;
+    }
+
     if opts.silent {
         let default = browsers.iter().find(|b| b.is_enabled && b.is_default);
         return match (url, default.or(enabled.next())) {
@@ -205,6 +210,15 @@ fn with_app(f: impl FnOnce(&App)) {
 /// Asks the UI thread to close (drop) the picker. Safe to call from the picker's own callbacks.
 pub fn request_close() {
     let _ = slint::invoke_from_event_loop(|| with_app(App::close_picker));
+}
+
+/// shortcut: opens the settings folder in Explorer until the Phase 6 settings window exists.
+pub fn open_settings_folder() {
+    with_app(|app| {
+        if let Err(e) = bs_win::shell::open(&app.dir.to_string_lossy()) {
+            log::warn!("could not open the settings folder: {e}");
+        }
+    });
 }
 
 /// Tray "open": the picker without a URL.
@@ -373,7 +387,7 @@ pub fn run() -> ExitCode {
     let app = Rc::new(App {
         dir: store.dir().to_path_buf(),
         debug_mem,
-        resident: app_settings.always_resident_in_tray,
+        resident: app_settings.always_resident_in_tray || opts.tray,
         picker: RefCell::new(None),
         tray: RefCell::new(None),
     });
@@ -502,6 +516,16 @@ mod tests {
         b[1].is_default = true;
         assert_eq!(decide(&o, &a, &r, &b), Startup::Direct(b[1].id));
         assert_eq!(decide(&opts(&["--silent"]), &a, &r, &b), Startup::Nothing);
+    }
+
+    #[test]
+    fn tray_flag_without_url_shows_nothing() {
+        let (a, r, b) = setup();
+        assert_eq!(decide(&opts(&["--tray"]), &a, &r, &b), Startup::Nothing);
+        assert!(matches!(
+            decide(&opts(&["-t", "https://example.com"]), &a, &r, &b),
+            Startup::Picker { .. }
+        ));
     }
 
     #[test]

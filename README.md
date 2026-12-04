@@ -1,0 +1,17 @@
+# BrowserSelector (Rust版)
+
+URLを開くブラウザを選ぶ Windows 用ツールの Rust 移植版です。計画と進捗は `PLAN.md` を参照してください。
+
+## 使い方
+
+- **通常起動**: `browser-selector.exe` を実行するとブラウザ選択ウィンドウが開きます。
+- **URL を指定して起動**: `browser-selector.exe https://example.com` で、そのURLを開くブラウザを選べます。URLルールに一致すれば選択なしで直接開きます。
+- **トレイ常駐で起動**: `browser-selector.exe --tray`（短縮形 `-t`）。ウィンドウは出さず、通知領域（トレイ）に常駐します。トレイアイコンをクリックすると選択ウィンドウが開きます。URL を付けた場合はそのURLでウィンドウを開きます。
+- **常に常駐させる**: 設定フォルダの `appsettings.json` で `"AlwaysResidentInTray": true` にします（次回起動から有効）。
+- **その他のオプション**: `-d <秒>`（自動起動までの秒数）、`-b <GUID>`（ブラウザ指定）、`--silent`、`-h`（ヘルプ）、`-v`（バージョン）。
+- **設定の場所**: `%APPDATA%\BrowserSelectorRust\`（`appsettings.json`、`browsers.json`、`urlrules.json`、`visualsettings.json`、`logs\`）。設定画面ができるまでは、トレイメニューの「設定フォルダを開く」または選択ウィンドウで `Ctrl+,` を押すとこのフォルダが開きます。
+- `ShowTitleBar` が `true`（既定）なら通常のタイトルバー付き、`false` ならタイトルバーなし（背景をドラッグして移動）になります。
+
+## ビルド
+
+`cargo build --release -p bs-app`（Visual Studio Build Tools の C++ が必要）。出力は `target\release\browser-selector.exe` です。

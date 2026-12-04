@@ -19,7 +19,7 @@ export component Tray inherits SystemTrayIcon {
 
     Menu {
         MenuItem { title: root.open-text; activated => { root.open(); } }
-        MenuItem { title: root.settings-text; enabled: false; activated => { root.settings(); } }
+        MenuItem { title: root.settings-text; activated => { root.settings(); } }
         MenuSeparator { }
         MenuItem { title: root.exit-text; activated => { root.exit(); } }
     }
