@@ -1,0 +1,247 @@
+//! Minimal absolute-URL parser plus the normalization/validation from `UrlService.cs`.
+//!
+//! shortcut: only `scheme://host...` forms are parsed (no percent-unescaping, IDN, dot-segment
+//! or userinfo handling like .NET `Uri`); upgrade to the `url` crate if that ever matters.
+
+/// A parsed absolute URL. Scheme and host are lowercased.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedUrl {
+    pub scheme: String,
+    pub host: String,
+    /// Explicit port, if one was written.
+    pub port: Option<u16>,
+    /// Always starts with `/`.
+    pub path: String,
+    /// Includes the leading `?`, or empty.
+    pub query: String,
+    /// Includes the leading `#`, or empty.
+    pub fragment: String,
+}
+
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" => Some(80),
+        "https" => Some(443),
+        "ftp" => Some(21),
+        _ => None,
+    }
+}
+
+impl ParsedUrl {
+    /// Parses `scheme://[userinfo@]host[:port][/path][?query][#fragment]`.
+    pub fn parse(input: &str) -> Option<Self> {
+        let (scheme, rest) = input.trim().split_once("://")?;
+        let mut chars = scheme.chars();
+        let valid_scheme = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+        if !valid_scheme {
+            return None;
+        }
+        let scheme = scheme.to_ascii_lowercase();
+
+        let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        let (host, port) = split_host_port(host_port)?;
+        if (host.is_empty() && scheme != "file") || host.contains(char::is_whitespace) {
+            return None;
+        }
+
+        let (tail, fragment) = tail.split_at(tail.find('#').unwrap_or(tail.len()));
+        let (path, query) = tail.split_at(tail.find('?').unwrap_or(tail.len()));
+        Some(Self {
+            host: host.to_ascii_lowercase(),
+            scheme,
+            port,
+            path: if path.is_empty() {
+                "/".into()
+            } else {
+                path.into()
+            },
+            query: query.into(),
+            fragment: fragment.into(),
+        })
+    }
+
+    /// Like .NET `Uri.PathAndQuery`.
+    pub fn path_and_query(&self) -> String {
+        format!("{}{}", self.path, self.query)
+    }
+
+    /// Like .NET `Uri.ToString()`: default port omitted, empty path shown as `/`.
+    pub fn full(&self) -> String {
+        let port = self
+            .port
+            .filter(|p| Some(*p) != default_port(&self.scheme))
+            .map_or(String::new(), |p| format!(":{p}"));
+        format!(
+            "{}://{}{port}{}{}{}",
+            self.scheme, self.host, self.path, self.query, self.fragment
+        )
+    }
+
+    /// `UrlService.AddProtocolIfNeeded(Uri)`: root path dropped, and ports 80/443 hidden.
+    /// Quirk kept: the check uses the scheme's default port, so `ftp://h` becomes `ftp://h:21`.
+    pub fn canonical(&self) -> String {
+        let port = self
+            .port
+            .or_else(|| default_port(&self.scheme))
+            .filter(|p| *p != 80 && *p != 443)
+            .map_or(String::new(), |p| format!(":{p}"));
+        let path = if self.path == "/" { "" } else { &self.path };
+        format!(
+            "{}://{}{port}{path}{}{}",
+            self.scheme, self.host, self.query, self.fragment
+        )
+    }
+}
+
+fn split_host_port(s: &str) -> Option<(&str, Option<u16>)> {
+    let (host, port) = if s.starts_with('[') {
+        let (host, rest) = s.split_at(s.find(']')? + 1);
+        (
+            host,
+            if rest.is_empty() {
+                ""
+            } else {
+                rest.strip_prefix(':')?
+            },
+        )
+    } else {
+        s.rsplit_once(':').unwrap_or((s, ""))
+    };
+    let port = if port.is_empty() {
+        None
+    } else {
+        Some(port.parse().ok()?)
+    };
+    Some((host, port))
+}
+
+fn has_known_scheme(url: &str) -> bool {
+    ["http://", "https://", "ftp://", "file://"]
+        .iter()
+        .any(|p| url.starts_with(p))
+}
+
+/// `UrlService.AddProtocolIfNeeded(string)`: prefixes `https://` unless a known scheme is present.
+pub fn add_protocol_if_needed(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() || has_known_scheme(url) {
+        url.into()
+    } else {
+        format!("https://{url}")
+    }
+}
+
+/// `UrlService.NormalizeUrlAsync`: trims, adds `https://` when needed and canonicalizes.
+/// Empty input gives an empty string; unparsable input is returned with the prefix only.
+pub fn normalize(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() {
+        return String::new();
+    }
+    let candidate = if ParsedUrl::parse(url).is_some() {
+        url.into()
+    } else {
+        add_protocol_if_needed(url)
+    };
+    ParsedUrl::parse(&candidate).map_or(candidate, |u| u.canonical())
+}
+
+/// `UrlService.ValidateUrlAsync`: absolute http, https or ftp URL.
+pub fn is_valid(url: &str) -> bool {
+    ParsedUrl::parse(url).is_some_and(|u| matches!(u.scheme.as_str(), "http" | "https" | "ftp"))
+}
+
+/// `UrlService.ExtractDomain`: host of the normalized URL, or empty.
+pub fn extract_domain(url: &str) -> String {
+    ParsedUrl::parse(&normalize(url)).map_or_else(String::new, |u| u.host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_adds_https() {
+        assert_eq!(normalize("example.com"), "https://example.com");
+        assert_eq!(
+            normalize("  example.com/a?b=1#c "),
+            "https://example.com/a?b=1#c"
+        );
+        assert_eq!(normalize(""), "");
+        assert_eq!(normalize("   "), "");
+    }
+
+    #[test]
+    fn normalize_keeps_existing_urls() {
+        assert_eq!(normalize("http://example.com"), "http://example.com");
+        assert_eq!(normalize("https://example.com/"), "https://example.com");
+        assert_eq!(
+            normalize("HTTPS://Example.COM/Path"),
+            "https://example.com/Path"
+        );
+        assert_eq!(
+            normalize("https://example.com:8443/x"),
+            "https://example.com:8443/x"
+        );
+        assert_eq!(normalize("http://example.com:80/x"), "http://example.com/x");
+    }
+
+    #[test]
+    fn ftp_default_port_quirk() {
+        assert_eq!(normalize("ftp://example.com"), "ftp://example.com:21");
+    }
+
+    #[test]
+    fn validate() {
+        assert!(is_valid("https://example.com"));
+        assert!(is_valid("http://example.com/x"));
+        assert!(is_valid("ftp://example.com"));
+        assert!(!is_valid("invalid-url"));
+        assert!(!is_valid(""));
+        assert!(!is_valid("file:///C:/a.txt"));
+        assert!(!is_valid("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn domain() {
+        assert_eq!(extract_domain("https://example.com/path"), "example.com");
+        assert_eq!(extract_domain("example.com/path"), "example.com");
+        assert_eq!(extract_domain(""), "");
+    }
+
+    #[test]
+    fn add_protocol() {
+        assert_eq!(add_protocol_if_needed("example.com"), "https://example.com");
+        assert_eq!(add_protocol_if_needed("http://a.com"), "http://a.com");
+        assert_eq!(add_protocol_if_needed(""), "");
+    }
+
+    #[test]
+    fn parse_details() {
+        let u = ParsedUrl::parse("http://user:pw@Host.Com:8080/a/b?q=1#f").unwrap();
+        assert_eq!(
+            (
+                u.host.as_str(),
+                u.port,
+                u.path.as_str(),
+                u.query.as_str(),
+                u.fragment.as_str()
+            ),
+            ("host.com", Some(8080), "/a/b", "?q=1", "#f")
+        );
+        assert_eq!(u.full(), "http://host.com:8080/a/b?q=1#f");
+        assert_eq!(
+            ParsedUrl::parse("http://a.com?x=1")
+                .unwrap()
+                .path_and_query(),
+            "/?x=1"
+        );
+        assert_eq!(ParsedUrl::parse("http://[::1]:81/").unwrap().host, "[::1]");
+        assert!(ParsedUrl::parse("http:///x").is_none());
+        assert!(ParsedUrl::parse("http://a b/").is_none());
+        assert!(ParsedUrl::parse("http://a.com:xx/").is_none());
+        assert!(ParsedUrl::parse("1http://a.com").is_none());
+    }
+}

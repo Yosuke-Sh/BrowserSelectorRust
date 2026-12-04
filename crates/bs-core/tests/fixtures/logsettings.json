@@ -1,0 +1,13 @@
+{
+  "EnableLogging": true,
+  "LogLevel": 2,
+  "LogOutputFolder": "C:\\Users\\testuser\\AppData\\Local\\BrowserSelector\\Logs",
+  "MaxLogFileSize": 10,
+  "LogRetentionDays": 30,
+  "EnableConsoleLogging": false,
+  "EnableFileLogging": true,
+  "LogFilePrefix": "BrowserSelector",
+  "LogFileSuffix": "log",
+  "TimestampFormat": "yyyy-MM-dd HH:mm:ss.fff",
+  "LogMessageTemplate": "[{Timestamp}] [{Level}] [{EventId}] [{Category}] {RequestTarget} {UserInfo} {ProcessTarget} {ProcessAction} {ProcessResult} {Message}"
+}

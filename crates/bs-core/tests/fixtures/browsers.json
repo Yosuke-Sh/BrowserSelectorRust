@@ -1,0 +1,53 @@
+[
+  {
+    "Id": "fe53a628-4ee0-45ed-8c83-8b0987f1234f",
+    "Type": 1,
+    "IsValid": true,
+    "DisplayName": "Google Chrome",
+    "Name": "Google Chrome",
+    "ExecutablePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "IconPath": "",
+    "IconIndex": 0,
+    "Arguments": "",
+    "IsDefault": false,
+    "IsEnabled": true,
+    "DisplayOrder": 1,
+    "LastUsed": "0001-01-01T00:00:00",
+    "UseCount": 0,
+    "Hotkey": ""
+  },
+  {
+    "Id": "bd3fb092-b958-4a0c-a67d-482f5be26af1",
+    "Type": 3,
+    "IsValid": true,
+    "DisplayName": "Microsoft Edge",
+    "Name": "Microsoft Edge",
+    "ExecutablePath": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "IconPath": "",
+    "IconIndex": 0,
+    "Arguments": "",
+    "IsDefault": false,
+    "IsEnabled": true,
+    "DisplayOrder": 5,
+    "LastUsed": "0001-01-01T00:00:00",
+    "UseCount": 0,
+    "Hotkey": ""
+  },
+  {
+    "Id": "e5934ff8-281e-4579-b001-1bfb515265c0",
+    "Type": 7,
+    "IsValid": true,
+    "DisplayName": "Brave Browser",
+    "Name": "Brave Browser",
+    "ExecutablePath": "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+    "IconPath": "",
+    "IconIndex": 0,
+    "Arguments": "",
+    "IsDefault": false,
+    "IsEnabled": true,
+    "DisplayOrder": 7,
+    "LastUsed": "0001-01-01T00:00:00",
+    "UseCount": 0,
+    "Hotkey": ""
+  }
+]

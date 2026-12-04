@@ -285,3 +285,31 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 2. Slint 1.19 は `compat-1-18` feature の明示が必須（default-features を切る場合）。
 3. Slint 1.19 にはネイティブの `system-tray` feature（`SystemTrayIcon`）があるが今回は未検証。Phase 4 で `tray-icon` と比較する価値あり（依存が減る可能性）。
 4. 計測コード（`bs-win::memory`）は Phase 2 の `memory.rs` の先行実装として残した。
+
+
+## Phase 1 結果
+
+実施日: 2026-12-04 / `cargo fmt --check`, `clippy --workspace --all-targets -D warnings`, `cargo test --workspace` すべて成功（bs-core 60テスト）。
+
+### 実装内容（`crates/bs-core`）
+- `model/`: Browser, UrlRule, AppSettings, VisualSettings, LogSettings, Color。PascalCase・enum数値・Color `{A,R,G,B}`（読み込みは `#AARRGGBB` / `#RRGGBB` も可）。`#[serde(default)]` でC#の既定値を再現。未知キー（`IsValid`/`DisplayName`/`Sc*`）は無視、書き戻さない。日時は `String` のまま保持（日付計算なし）。
+- `url.rs`: 小さなURLパーサ + `normalize` / `is_valid` / `extract_domain` / `add_protocol_if_needed`。
+- `model/url_rule.rs` + `rules.rs`: `IsMatch(string)` / `IsMatch(Uri)` と優先度順の評価を移植。
+- `cli.rs`（lexopt）、`i18n.rs`（`include_str!` で3言語を埋め込み、`Cow` で借用）、`settings_store.rs`（`&Path` 注入、temp+renameで保存、`import_legacy`）、`layout.rs`。
+- fixture: `tests/fixtures/`（実ファイルのユーザー名のみ `testuser` に置換）。
+
+### 追加した依存
+`serde`, `serde_json`, `serde_repr`（数値enum）, `lexopt`, `uuid`（`serde`+`v4`）。chrono/time/url/tempfile は不使用。
+
+### 差異・省略
+- URLパーサは `scheme://host...` 形式のみ。.NET `Uri` のパーセントデコード、IDN、`..` 正規化、userinfo保持は未対応。`localhost:8080/x` のような `scheme:` のみの形は絶対URL扱いにせず `https://` を付与する。
+- `find_matching_browser` は解釈できないURLで例外ではなく `None`（C#は `UriFormatException` が伝播）。
+- CLI: URLのパーセントデコード結果がUTF-8でない場合は全体を未デコードのまま返す。8191は文字数（C#はUTF-16単位）。lexoptのため `-d5` / `--delay=5` / `-hv` など追加の書式も受理される。
+- 保存時のリトライ（C#は3回）なし。`LogSettings.GetLogFilePath` / `GetDefaultLogFolder` は未移植（bs-app側で実装）。
+- 大文字化は `to_uppercase`（Unicode全体）で、`ToUpperInvariant` と `ß` 等で差が出うる。
+
+### 移植したC#の癖（バグ疑い含む）
+- ワイルドカード: `*x*` は「x で終わる」扱い。`a*b*` は先頭 `a*b` をリテラル比較するため実質マッチしない。中間 `*` は先頭・末尾に固定されない（`a*b` は `xxaxxbxx` に一致）。
+- `-d` / `-b` の値が不正だと値は消費されず、次の引数がURL等として解釈される。`--auto-launch` は Delay=0 を設定し、`-d` との順序で後勝ち。
+- 正規化は ftp の既定ポート21を `ftp://host:21` と付ける。ポート80/443は scheme に関係なく非表示。
+- ルールのブラウザ名が見つからない場合は次のルールへ継続。`IsEnabled` でないブラウザも対象。

@@ -1,0 +1,89 @@
+{
+  "BackgroundColor": {
+    "A": 255,
+    "R": 255,
+    "G": 255,
+    "B": 255,
+    "ScA": 1,
+    "ScR": 1,
+    "ScG": 1,
+    "ScB": 1
+  },
+  "UseBackgroundGradient": false,
+  "GradientStartColor": {
+    "A": 0,
+    "R": 255,
+    "G": 255,
+    "B": 255,
+    "ScA": 0,
+    "ScR": 1,
+    "ScG": 1,
+    "ScB": 1
+  },
+  "GradientEndColor": {
+    "A": 0,
+    "R": 255,
+    "G": 255,
+    "B": 255,
+    "ScA": 0,
+    "ScR": 1,
+    "ScG": 1,
+    "ScB": 1
+  },
+  "GradientDirection": 0,
+  "IconScale": 1,
+  "ShowFocusIndicator": true,
+  "FocusColor": {
+    "A": 255,
+    "R": 0,
+    "G": 0,
+    "B": 255,
+    "ScA": 1,
+    "ScR": 0,
+    "ScG": 0,
+    "ScB": 1
+  },
+  "FocusThickness": 2,
+  "FocusWidth": 100,
+  "InitialWindowWidth": 491,
+  "InitialWindowHeight": 300,
+  "ShowLogo": false,
+  "ShowUrlInput": true,
+  "BrowserButtonWidth": 120,
+  "BrowserButtonHeight": 90,
+  "BrowserButtonBackgroundColor": {
+    "A": 0,
+    "R": 255,
+    "G": 255,
+    "B": 255,
+    "ScA": 0,
+    "ScR": 1,
+    "ScG": 1,
+    "ScB": 1
+  },
+  "BrowserButtonForegroundColor": {
+    "A": 255,
+    "R": 0,
+    "G": 0,
+    "B": 0,
+    "ScA": 1,
+    "ScR": 0,
+    "ScG": 0,
+    "ScB": 0
+  },
+  "BrowserButtonOpacity": 1,
+  "BrowserButtonCornerRadius": 8,
+  "TileElevationStyle": 1,
+  "ShowBrowserName": true,
+  "BrowserIconSize": 32,
+  "MessageTextColor": {
+    "A": 255,
+    "R": 0,
+    "G": 0,
+    "B": 0,
+    "ScA": 1,
+    "ScR": 0,
+    "ScG": 0,
+    "ScB": 0
+  }
+}

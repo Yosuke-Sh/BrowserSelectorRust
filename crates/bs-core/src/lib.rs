@@ -1,6 +1,14 @@
-//! Pure logic (no Windows dependencies). Filled in from Phase 1.
+//! Pure logic for BrowserSelector (no Windows dependencies).
 
-/// Placeholder so the crate has one test.
+pub mod cli;
+pub mod i18n;
+pub mod layout;
+pub mod model;
+pub mod rules;
+pub mod settings_store;
+pub mod url;
+
+/// Crate version, for `--version` output.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }

@@ -1,0 +1,13 @@
+[
+  {
+    "Id": "11111111-2222-3333-4444-555555555555",
+    "Pattern": "*.example.com",
+    "BrowserName": "Google Chrome",
+    "Priority": 80,
+    "IsEnabled": true,
+    "Description": "work sites",
+    "CreatedAt": "2025-08-16T10:49:00.1234567+09:00",
+    "UpdatedAt": "2025-08-16T10:49:00.1234567+09:00",
+    "DisplayName": "*.example.com → Google Chrome (優先度: 80)"
+  }
+]
