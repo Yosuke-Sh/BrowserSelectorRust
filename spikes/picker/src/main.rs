@@ -29,7 +29,8 @@ fn flag(name: &str) -> bool {
 }
 
 fn report(label: &str) {
-    let (private, ws) = bs_win::memory::usage();
+    let m = bs_win::memory::current();
+    let (private, ws) = (m.private_bytes, m.working_set_bytes);
     println!(
         "{label}: private={:.1}MB workingset={:.1}MB",
         private as f64 / 1048576.0,
@@ -164,7 +165,7 @@ fn main() {
         on_ui(close_window);
         sleep(2000);
         report("closed +2s (no trim)");
-        bs_win::memory::trim_working_set();
+        bs_win::memory::trim();
         sleep(2000);
         report("closed + trim +2s");
 
@@ -178,7 +179,7 @@ fn main() {
         }
         sleep(2000);
         report(&format!("after {cycles} cycles +2s (no trim)"));
-        bs_win::memory::trim_working_set();
+        bs_win::memory::trim();
         sleep(2000);
         report(&format!("after {cycles} cycles + trim +2s"));
         slint::invoke_from_event_loop(|| slint::quit_event_loop().unwrap()).unwrap();

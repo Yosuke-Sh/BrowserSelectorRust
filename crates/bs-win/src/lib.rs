@@ -1,3 +1,13 @@
-//! Windows API wrappers. All `unsafe` code lives in this crate.
+//! Windows API wrappers. All `unsafe` code lives in this crate; the public API is safe.
 
+pub mod default_apps;
+pub mod dwm;
+pub mod icon;
+pub mod launch;
 pub mod memory;
+pub mod monitor;
+pub mod protocol;
+mod reg;
+pub mod registry;
+pub mod single_instance;
+pub mod theme;

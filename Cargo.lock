@@ -25,6 +25,7 @@ dependencies = [
 name = "bs-win"
 version = "0.1.0"
 dependencies = [
+ "bs-core",
  "windows",
 ]
 

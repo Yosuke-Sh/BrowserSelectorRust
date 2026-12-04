@@ -313,3 +313,34 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 - `-d` / `-b` の値が不正だと値は消費されず、次の引数がURL等として解釈される。`--auto-launch` は Delay=0 を設定し、`-d` との順序で後勝ち。
 - 正規化は ftp の既定ポート21を `ftp://host:21` と付ける。ポート80/443は scheme に関係なく非表示。
 - ルールのブラウザ名が見つからない場合は次のルールへ継続。`IsEnabled` でないブラウザも対象。
+
+
+## Phase 2 結果
+
+実施日: 2026-12-04 / `cargo fmt --check`, `clippy --workspace --all-targets -D warnings`, `cargo test --workspace` すべて成功（bs-core 60 + bs-win 17テスト）。依存は `windows` 0.101（必要な feature のみ）と `bs-core` だけ。unsafe は bs-win に閉じ込め、全ブロックに `// SAFETY:` を付与。
+
+### 実装内容（`crates/bs-win`）
+- `registry.rs`: `detect_browsers() -> Vec<Browser>`。C# と同じ表（chrome/firefox/msedge/opera/brave/vivaldi、HKLM App Paths と WOW6432Node、DisplayOrder・名前も同一）。ファイル存在確認 → パス大文字化で重複除去（先勝ち）→ DisplayOrder で安定ソート。レジストリ/FS を注入できる `detect_with` でテスト。
+- `icon.rs`: `extract(path, index) -> Option<Rgba>`（`ExtractIconExW` の大アイコン → `GetDIBits` で BGRA → RGBA、ストレートアルファ、上から下）。アルファが全部0のアイコンは AND マスクから透明度を生成。HICON/HBITMAP/DC は RAII で必ず解放。
+- `launch.rs`: `launch(exe, extra_args, url)`。`std::process::Command::raw_arg`（CreateProcess、シェル不使用、unsafe なし）。`quote_arg` は CommandLineToArgvW 規則（`"` と直前のバックスラッシュ）。先頭が `-` / 制御文字 / 空の URL は拒否（引数注入対策）。
+- `single_instance.rs`: 名前付き Mutex + 名前付きパイプ（`BrowserSelectorRust_SingleInstance_*`）。`acquire(handler) -> Instance::{Primary, Secondary}`、`Secondary::send(&str)`。1接続1メッセージ（UTF-8、64KiB 上限、空文字=「表示だけ」）。サーバは1スレッド、パイプインスタンスを再利用（接続待ちの隙間なし）。Primary の drop でスレッド停止。パイプは既定 DACL（所有者/SYSTEM/Administrators のみ書込可、他は読取のみ）+ `PIPE_REJECT_REMOTE_CLIENTS`。
+- `monitor.rs`: `under_cursor() -> Option<MonitorInfo{work_area, scale}>`、`centered_position`（C# `CalculateCenteredPosition` 移植）。
+- `dwm.rs`: `apply(hwnd: isize, BackdropMode, dark, Corner) -> bool`（ダークモード、角丸、`DWMWA_SYSTEMBACKDROP_TYPE`、成功時のみ `DwmExtendFrameIntoClientArea(-1)`）、`corner_for_radius`。
+- `theme.rs` `system_is_dark()`、`protocol.rs` `register/unregister/is_registered/command`（HKCU のみ、名前検証付き）、`default_apps.rs` `open()`、`memory.rs` `current() -> MemoryInfo` / `trim()`（旧 `usage`/`trim_working_set` から改名。spike と bs-app を追従）。
+- 内部 `reg.rs`: RegGetValueW / RegSetKeyValueW / RegDeleteTreeW の薄いラッパ（キーハンドルを持たない）。
+- examples: `detect`（検出結果・メモリ表示）、`single_instance`（2プロセス確認用）。
+
+### 検証
+- 検出結果（Chrome / Edge / Brave の3件、パスとも）は WPF 版の `%APPDATA%\BrowserSelector\browsers.json` と一致。
+- 2プロセス確認: `single_instance` example を2回起動し、2プロセス目の URL（日本語含む）と空メッセージが1プロセス目に届くことを確認。
+- `detect` example の常駐想定メモリ: Private 約1.5MB / WS 約9.6MB（トリム前）。
+
+### C# との差異・省略
+- `StartMenuInternet` は C# も使っていないため未対応（Phase 9 の登録側で必要）。BrowserSelector 自身の除外ロジックも C# に無い。
+- 起動: C# は URL のみ渡すが、本実装は `Browser.Arguments` を URL の前に付ける。URL は常に引用符で囲む（C# は無引用）。
+- アイコン: C# の高解像度経路は無い（32px の大アイコンを拡大するだけ）ため同じ。ディスクキャッシュ、画像ファイル（png等）読込、`ExtractAssociatedIcon` フォールバックは未実装。モノクロアイコンは None。
+- DWM: Windows 11 21H2 の `DWMWA_MICA_EFFECT` は未対応（22H2 未満は false を返す）。`SolidTranslucent` / `Opaque` は DWM バックドロップなし（false）。ハイコントラスト判定は呼び出し側。
+- 単一インスタンス: Primary の drop は、接続したまま書込まないクライアントがいると join で待つ（終了時のみ想定）。
+
+### 未検証
+- `default_apps::open`（設定アプリが開くため自動テスト・手動とも未実行）、`dwm::apply` の実ウィンドウへの適用（無効 HWND での失敗のみテスト。spike で適用自体は検証済み）、`ExtractIconExW` の高DPI時サイズ、非 DPI 対応プロセスでの `monitor::scale`（manifest 無しの example では 1.0 が返った。bs-app で PerMonitorV2 manifest を付けてから再確認）。
