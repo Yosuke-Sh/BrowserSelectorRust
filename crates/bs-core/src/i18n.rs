@@ -140,6 +140,42 @@ mod tests {
         );
     }
 
+    /// Every `Tr.t("Key")` in the Slint files and every validation message must exist in all
+    /// locales (a missing key would silently show English or the raw key).
+    #[test]
+    fn keys_used_by_the_settings_ui_exist_in_all_locales() {
+        fn collect(dir: &std::path::Path, keys: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(&path, keys);
+                } else if path.extension().is_some_and(|e| e == "slint") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for part in text.split("Tr.t(\"").skip(1) {
+                        keys.push(part.split('"').next().unwrap().to_owned());
+                    }
+                }
+            }
+        }
+        let mut keys = Vec::new();
+        collect(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bs-app/ui"),
+            &mut keys,
+        );
+        keys.extend(
+            crate::settings_edit::Invalid::ALL
+                .iter()
+                .map(|i| i.key().to_owned()),
+        );
+        assert!(keys.len() > 50, "found only {} keys", keys.len());
+        for (code, json) in LOCALES {
+            let res = load(json);
+            for key in &keys {
+                assert!(res.contains_key(key.as_str()), "{code} lacks {key}");
+            }
+        }
+    }
+
     #[test]
     fn lists_cultures() {
         assert_eq!(

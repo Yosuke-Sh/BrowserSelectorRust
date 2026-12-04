@@ -25,10 +25,10 @@ impl Color {
         Self { a, r, g, b }
     }
 
-    /// Parses `#AARRGGBB` or `#RRGGBB`.
-    fn parse_hex(s: &str) -> Option<Self> {
+    /// Parses `#AARRGGBB` or `#RRGGBB` (what the settings window edits).
+    pub fn parse_hex(s: &str) -> Option<Self> {
         let hex = s.trim().strip_prefix('#')?;
-        if !hex.is_ascii() {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let v = u32::from_str_radix(hex, 16).ok()?;
@@ -37,6 +37,15 @@ impl Color {
             8 => Some(Self::argb(a, r, g, b)),
             6 => Some(Self::argb(255, r, g, b)),
             _ => None,
+        }
+    }
+
+    /// `#RRGGBB` when opaque, else `#AARRGGBB`; round-trips through [`parse_hex`](Self::parse_hex).
+    pub fn to_hex(self) -> String {
+        if self.a == 255 {
+            format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+        } else {
+            format!("#{:02X}{:02X}{:02X}{:02X}", self.a, self.r, self.g, self.b)
         }
     }
 }
@@ -109,6 +118,15 @@ mod tests {
             Color::argb(0x80, 0x10, 0x20, 0x30)
         );
         assert_eq!(parse(r##""#102030""##), Color::argb(255, 0x10, 0x20, 0x30));
+    }
+
+    #[test]
+    fn hex_roundtrip() {
+        for c in [Color::WHITE, Color::argb(0x80, 1, 2, 3), Color::BLUE] {
+            assert_eq!(Color::parse_hex(&c.to_hex()), Some(c));
+        }
+        assert_eq!(Color::WHITE.to_hex(), "#FFFFFF");
+        assert_eq!(Color::parse_hex("red"), None);
     }
 
     #[test]

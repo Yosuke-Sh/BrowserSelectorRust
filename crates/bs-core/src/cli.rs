@@ -18,6 +18,7 @@ BrowserSelector - 複数ブラウザ選択・起動ツール
   --silent                UIを表示せず既定ブラウザへ直接遷移します
   --auto-launch           遅延0で即時に既定ブラウザを自動起動します
   -t, --tray              トレイ常駐で起動します（URL指定がなければピッカーは表示しません）
+  --settings              設定画面だけを開きます
   --test-mode             テストモードで起動します
   -h, --help              このヘルプを表示します
   -v, --version           バージョン情報を表示します";
@@ -31,6 +32,8 @@ pub struct Options {
     /// Force tray-resident mode for this run (no picker unless a URL is given).
     pub tray: bool,
     pub auto_launch: bool,
+    /// Open only the settings window.
+    pub settings: bool,
     pub show_help: bool,
     pub show_version: bool,
     pub test_mode: bool,
@@ -65,6 +68,7 @@ where
             Short('v') | Long("version") => opts.show_version = true,
             Long("silent") => opts.silent = true,
             Short('t') | Long("tray") => opts.tray = true,
+            Long("settings") => opts.settings = true,
             Long("test-mode") => opts.test_mode = true,
             Long("auto-launch") => {
                 opts.auto_launch = true;
@@ -208,6 +212,7 @@ mod tests {
         assert!(p(&["--test-mode"]).test_mode);
         assert!(p(&["--tray"]).tray);
         assert!(p(&["-t"]).tray);
+        assert!(p(&["--settings"]).settings);
         assert!(p(&["-h"]).show_help && p(&["--help"]).show_help);
         assert!(p(&["-v"]).show_version && p(&["--version"]).show_version);
     }

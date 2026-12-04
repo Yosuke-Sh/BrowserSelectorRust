@@ -13,15 +13,26 @@ pub fn find_matching_browser<'a>(
     rules: &[UrlRule],
     browsers: &'a [Browser],
 ) -> Option<&'a Browser> {
+    find_matching(url, rules, browsers).map(|(_, b)| b)
+}
+
+/// Like [`find_matching_browser`], but also returns the rule that decided (for the settings
+/// window's "test URL" box).
+pub fn find_matching<'r, 'b>(
+    url: &str,
+    rules: &'r [UrlRule],
+    browsers: &'b [Browser],
+) -> Option<(&'r UrlRule, &'b Browser)> {
     let url = ParsedUrl::parse(url)?;
-    let mut enabled: Vec<&UrlRule> = rules.iter().filter(|r| r.is_enabled).collect();
+    let mut enabled: Vec<&'r UrlRule> = rules.iter().filter(|r| r.is_enabled).collect();
     enabled.sort_by_key(|r| Reverse(r.priority)); // stable, like LINQ OrderByDescending
     enabled
         .into_iter()
         .filter(|r| r.is_match_url(&url))
         .find_map(|r| {
             let wanted = r.browser_name.to_uppercase();
-            browsers.iter().find(|b| b.name.to_uppercase() == wanted)
+            let browser = browsers.iter().find(|b| b.name.to_uppercase() == wanted)?;
+            Some((r, browser))
         })
 }
 

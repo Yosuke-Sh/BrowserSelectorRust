@@ -4,9 +4,9 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetWindowLongPtrW, HTCAPTION, PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCLBUTTONDOWN,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    GWL_STYLE, GetWindowLongPtrW, HTCAPTION, IsIconic, PostMessageW, SW_RESTORE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WM_NCLBUTTONDOWN, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
 };
 
 fn hwnd(raw: isize) -> HWND {
@@ -53,5 +53,18 @@ pub fn start_drag(raw: isize) {
             WPARAM(HTCAPTION as usize),
             LPARAM(0),
         );
+    }
+}
+
+/// Restores a minimized window and asks Windows to put it in front (it may only flash the
+/// taskbar button if the system refuses to steal focus).
+pub fn bring_to_front(raw: isize) {
+    let h = hwnd(raw);
+    // SAFETY: plain window-management calls on the caller's own window.
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
     }
 }

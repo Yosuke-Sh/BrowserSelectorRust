@@ -2,6 +2,7 @@
 
 pub mod default_apps;
 pub mod dwm;
+pub mod file_dialog;
 pub mod icon;
 pub mod launch;
 pub mod memory;

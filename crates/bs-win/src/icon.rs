@@ -32,6 +32,12 @@ pub fn extract(path: &str, index: i32) -> Option<Rgba> {
     result
 }
 
+/// Number of icons in an exe/dll/ico (0 if none or unreadable).
+pub fn count(path: &str) -> u32 {
+    // SAFETY: index -1 with no output buffers only asks for the count.
+    unsafe { ExtractIconExW(&HSTRING::from(path), -1, None, None, 0) }
+}
+
 /// Deletes the GDI bitmaps of an ICONINFO when dropped.
 struct IconBitmaps(ICONINFO);
 

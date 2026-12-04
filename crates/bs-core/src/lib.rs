@@ -5,6 +5,7 @@ pub mod i18n;
 pub mod layout;
 pub mod model;
 pub mod rules;
+pub mod settings_edit;
 pub mod settings_store;
 pub mod url;
 
