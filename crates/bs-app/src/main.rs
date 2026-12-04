@@ -10,6 +10,8 @@ mod settings;
 mod time;
 mod tray;
 mod ui;
+mod update;
+mod update_ui;
 
 fn main() -> std::process::ExitCode {
     app::run()

@@ -1,12 +1,21 @@
-import { CheckBox } from "std-widgets.slint";
+import { CheckBox, Button, Palette } from "std-widgets.slint";
 import { Page, Section, NumberRow } from "../components/form.slint";
 import { Tr } from "../tr.slint";
 
-// Saved only: the updater itself arrives in a later phase.
+// Form values are saved with the other settings; the status block is driven by the updater
+// (Rust sets the `in` properties and handles the callbacks immediately, without Save).
 export global UpdateData {
     in-out property <bool> check;
     in-out property <int> interval-hours;
     in-out property <bool> prereleases;
+    in property <string> version-text;
+    in property <string> last-check-text;
+    in property <string> status-text;
+    in property <bool> busy;            // checking or applying
+    in property <bool> can-apply;       // a newer version is known
+    callback check-now();
+    callback apply();
+    callback skip();
 }
 
 export component UpdateTab inherits Page {
@@ -20,5 +29,31 @@ export component UpdateTab inherits Page {
             value <=> UpdateData.interval-hours;
         }
         CheckBox { text: Tr.t("Settings.App.IncludePrereleases"); checked <=> UpdateData.prereleases; }
+    }
+    Section {
+        title: Tr.t("SettingsWindow.Update");
+        Text { text: UpdateData.version-text; color: Palette.foreground; }
+        Text { text: UpdateData.last-check-text; color: Palette.foreground; }
+        Text { text: UpdateData.status-text; color: Palette.foreground; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: Tr.t("Settings.App.CheckNow");
+                enabled: !UpdateData.busy;
+                clicked => { UpdateData.check-now(); }
+            }
+            Button {
+                text: Tr.t("Settings.App.ApplyUpdate");
+                primary: true;
+                enabled: UpdateData.can-apply && !UpdateData.busy;
+                clicked => { UpdateData.apply(); }
+            }
+            Button {
+                text: Tr.t("Update.Notification.Skip");
+                enabled: UpdateData.can-apply && !UpdateData.busy;
+                clicked => { UpdateData.skip(); }
+            }
+        }
     }
 }

@@ -8,6 +8,7 @@ pub mod model;
 pub mod rules;
 pub mod settings_edit;
 pub mod settings_store;
+pub mod update;
 pub mod url;
 
 /// Crate version, for `--version` output.

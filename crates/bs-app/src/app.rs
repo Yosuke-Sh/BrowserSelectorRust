@@ -4,7 +4,7 @@
 use crate::integration;
 use crate::picker;
 use crate::ui::{Picker, SettingsWindow, Tray};
-use crate::{ipc, logging, settings, time, tray};
+use crate::{ipc, logging, settings, time, tray, update_ui};
 use bs_core::cli::{self, Options};
 use bs_core::i18n::I18n;
 use bs_core::model::{AppSettings, Browser, LogSettings, UrlRule, VisualSettings};
@@ -244,6 +244,32 @@ pub fn picker_size() -> Option<(f64, f64)> {
     size
 }
 
+/// Settings directory (None before the app is set up).
+pub fn data_dir() -> Option<PathBuf> {
+    let mut dir = None;
+    with_app(|app| dir = Some(app.dir.clone()));
+    dir
+}
+
+/// Runs `f` with the open picker and settings window (either may be absent).
+pub fn with_windows(f: impl FnOnce(Option<&Picker>, Option<&SettingsWindow>)) {
+    with_app(|app| f(app.picker.borrow().as_ref(), app.settings.borrow().as_ref()));
+}
+
+/// Arguments for the process that replaces this one after an update: back into the tray when
+/// resident, otherwise the same command line (the picker comes back with its URL).
+pub fn restart_args() -> Vec<OsString> {
+    let mut args = Vec::new();
+    with_app(|app| {
+        args = if app.resident {
+            vec!["--tray".into()]
+        } else {
+            std::env::args_os().skip(1).collect()
+        };
+    });
+    args
+}
+
 /// Tray "open": the picker without a URL.
 pub fn open_from_tray() {
     with_app(|app| {
@@ -287,6 +313,7 @@ impl App {
                 match result {
                     Ok(ui) => {
                         *self.picker.borrow_mut() = Some(ui);
+                        update_ui::render();
                         true
                     }
                     Err(e) => {
@@ -348,7 +375,10 @@ impl App {
         }
         let on_top = self.picker.borrow().is_some();
         match settings::open(self.store(), on_top) {
-            Ok(ui) => *self.settings.borrow_mut() = Some(ui),
+            Ok(ui) => {
+                *self.settings.borrow_mut() = Some(ui);
+                update_ui::render();
+            }
             Err(e) => {
                 log::error!("settings window failed: {e}");
                 message_box::error(self.owner(), APP_NAME, &e.to_string());
@@ -401,6 +431,21 @@ pub fn run() -> ExitCode {
             &format!("{APP_NAME} v{}", bs_core::version()),
         );
         return ExitCode::SUCCESS;
+    }
+
+    // Hidden, for tests: the version on stdout, or in the file named by the next argument.
+    if args.first().is_some_and(|a| a == "--print-version") {
+        let version = bs_core::version();
+        return match args.get(1) {
+            Some(file) => match std::fs::write(file, version) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            },
+            None => {
+                println!("{version}");
+                ExitCode::SUCCESS
+            }
+        };
     }
 
     if opts.register || opts.unregister {
@@ -478,6 +523,23 @@ pub fn run() -> ExitCode {
         AppSettings::default()
     });
 
+    // Hidden `--update-now [restart args]`: check + install now, then start `<exe> <restart
+    // args>` (default `--tray`). The instance slot is released first so the new process owns it.
+    if let Some(pos) = args.iter().position(|a| a == "--update-now") {
+        let restart = match &args[pos + 1..] {
+            [] => vec![OsString::from("--tray")],
+            rest => rest.to_vec(),
+        };
+        let ok = update_ui::run_now(store.dir(), restart);
+        drop(_primary);
+        update_ui::restart_if_requested();
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
     integration::refresh_stale(&app_settings);
 
     let app = Rc::new(App {
@@ -505,6 +567,7 @@ pub fn run() -> ExitCode {
         bs_win::memory::trim(); // sitting in the tray: start-up garbage out of the working set
     }
     if !done {
+        update_ui::start(app.resident);
         loop_result = slint::run_event_loop_until_quit();
     }
     // Remove the tray icon and the picker before the instance slot is released.
@@ -512,6 +575,9 @@ pub fn run() -> ExitCode {
     app.close_picker_window();
     app.settings.borrow_mut().take();
     log_mem(debug_mem, "before exit");
+    // An applied update: the instance slot goes first, then the new exe starts.
+    drop(_primary);
+    update_ui::restart_if_requested();
     match loop_result {
         Ok(()) if ok => ExitCode::SUCCESS,
         Ok(()) => ExitCode::FAILURE,

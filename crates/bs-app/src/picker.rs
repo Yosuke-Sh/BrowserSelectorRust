@@ -1,7 +1,7 @@
 //! The picker window: view-model wiring for `ui/picker.slint`, plus the testable logic
 //! (key handling, countdown) as plain functions.
 
-use crate::app;
+use crate::{app, update_ui};
 use bs_core::appearance::{self, Appearance};
 use bs_core::i18n::I18n;
 use bs_core::layout::{Direction, TILE_MARGIN_TOTAL, calculate_columns, move_index};
@@ -501,6 +501,9 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     let s = session.clone();
     ui.on_activity(move || s.on_activity());
     ui.on_open_settings(app::open_settings);
+    ui.on_update_apply(update_ui::apply);
+    ui.on_update_skip(update_ui::skip);
+    ui.on_update_later(update_ui::later);
 
     let mode = if app_settings.enable_glass_effect {
         app_settings.backdrop_mode

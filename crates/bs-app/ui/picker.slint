@@ -1,6 +1,7 @@
 import { Theme, Look } from "theme.slint";
 import { BrowserTile, BrowserItem } from "components/browser_tile.slint";
 import { UrlBox } from "components/url_box.slint";
+import { UpdateBanner } from "components/update_banner.slint";
 
 // Rust needs these names: the model item type, the Theme global and the tray component.
 export { BrowserItem, Theme, Look }
@@ -29,6 +30,13 @@ export component Picker inherits Window {
     in-out property <int> focused-index: 0;
     in-out property <string> url;
     in-out property <string> error-text;
+    // update notice (non-modal strip at the bottom)
+    in property <bool> show-update;
+    in property <bool> update-busy;
+    in property <string> update-text;
+    in property <string> update-apply-text;
+    in property <string> update-skip-text;
+    in property <string> update-later-text;
 
     // ---- events to Rust ----
     callback launch(int /* index */, bool /* keep window open */);
@@ -36,6 +44,9 @@ export component Picker inherits Window {
     callback drag-window;                     // frameless: start moving the window
     callback activity;                        // any user interaction (cancels the countdown)
     callback open-settings;                   // gear button (same as Ctrl+,)
+    callback update-apply;
+    callback update-skip;
+    callback update-later;
 
     // `Window` background shows through where nothing is drawn; transparent lets Mica through.
     background: root.backdrop-active && !Look.bg-custom ? transparent : Look.bg;
@@ -154,7 +165,21 @@ export component Picker inherits Window {
             wrap: word-wrap;
             x: Theme.padding;
             width: root.width - 2 * Theme.padding - 30px;
-            y: root.height - self.height - 14px;
+            y: root.height - self.height - 14px - (root.show-update ? 42px : 0px);
+        }
+
+        if root.show-update: UpdateBanner {
+            x: Theme.padding;
+            y: root.height - self.height - 8px;
+            width: root.width - 2 * Theme.padding - 36px;
+            text: root.update-text;
+            apply-text: root.update-apply-text;
+            skip-text: root.update-skip-text;
+            later-text: root.update-later-text;
+            busy: root.update-busy;
+            apply => { root.update-apply(); }
+            skip => { root.update-skip(); }
+            later => { root.update-later(); }
         }
 
         // Settings gear, bottom-right corner: out of the way of the tiles and the title.

@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+
+component BannerButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked;
+    width: label.preferred-width + 16px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.tile-hover : transparent;
+    label := Text {
+        text: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.primary ? Theme.accent : Theme.text-dim;
+        font-size: 13px;
+        font-weight: root.primary ? 700 : 400;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Non-modal "new version" strip at the bottom of the picker.
+export component UpdateBanner inherits Rectangle {
+    in property <string> text;
+    in property <string> apply-text;
+    in property <string> skip-text;
+    in property <string> later-text;
+    in property <bool> busy;        // downloading: only the text is shown
+    callback apply();
+    callback skip();
+    callback later();
+
+    height: 34px;
+    border-radius: 6px;
+    background: Theme.input-bg;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 2px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if !root.busy: BannerButton { text: root.apply-text; primary: true; clicked => { root.apply(); } }
+        if !root.busy: BannerButton { text: root.skip-text; clicked => { root.skip(); } }
+        if !root.busy: BannerButton { text: root.later-text; clicked => { root.later(); } }
+    }
+}

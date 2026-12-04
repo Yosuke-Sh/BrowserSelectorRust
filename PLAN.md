@@ -616,3 +616,36 @@ Private = `PrivateUsage`（コミット量）、WorkingSet = `WorkingSetSize`、
 - Windows の「既定のアプリ」一覧に実際に表示されること、既定に設定した後のリンク起動（実機での手動確認が必要）。
 - チェックボックスのクリック位置は固定座標（一般タブのレイアウトを変えるとテストの座標調整が必要）。
 - Windows 11 では既定ブラウザの変更は「既定のアプリ」画面でユーザーが選ぶ必要がある（プログラムからは変更できない）。
+
+## Phase 8 結果
+
+実施日: 2026-12-05 / 自動更新（GitHub Releases の確認・ダウンロード・SHA256 照合・自己置換・再起動）。`fmt`, `clippy --workspace --all-targets -D warnings` クリーン、`cargo test --workspace --release`（bs-core 93 + bs-win 21 + bs-app 27 + E2E 21 + 更新 E2E 8）を 2 回連続で成功。
+
+### 設計
+- **リポジトリ**: 定数 `bs_core::update::DEFAULT_REPO = "Yosuke-Sh/BrowserSelectorRust"`（環境変数 `BS_UPDATE_REPO` で上書き）、API ベースは `DEFAULT_API`（`BS_UPDATE_API`）。リポジトリはまだ存在しないので、実 GitHub への通信は一切していない（テストの `Sandbox` は `BS_UPDATE_API` を閉じたループバックポートに固定）。
+- **アセット構成**（`.github/workflows/release.yml` が生成、`bs-core/src/update.rs` の冒頭に仕様）: `browser-selector-<ver>-x64.zip`（中身は `browser-selector.exe`）、`BrowserSelectorRust-Setup-<ver>.exe`（Phase 9 で追加。ワークフローは TODO）、`SHA256SUMS.txt`（`<hex>  <ファイル名>`、C# と同形式）。**更新はzipを使う**（exe 単体より転送が小さく、ポータブル配布物と共通）。タグは `vX.Y.Z` / `vX.Y.Z-beta.1`（後者は prerelease）、Cargo.toml のバージョンとの一致を CI で検査。
+- **ロジックは bs-core の `update.rs`**（I/O なし、単体テスト 11 件）: SemVer 2.0 の順序を持つ `Version`（`semver` クレートは使わず約 30 行。必要なのは比較だけ）、`select_update`（draft 除外、prerelease は設定次第、`-pre` 付きタグはフラグ忘れでも opt-in 扱い、スキップ版除外、最大版を選択）、アセット名一致、`parse_sums`/`verify`/`sha256_file`、`is_due`（間隔 1 時間以上、未来の時刻・解釈不能は「期限切れ」）、`url_allowed`（HTTPS かつ github.com / `*.githubusercontent.com` / API ホストのみ。平文 HTTP は `BS_UPDATE_API` 自体がループバック `http://` のときその同一ホストだけ）。
+- **I/O は bs-app の `update.rs`**: `ureq` 3（rustls）を **呼び出しごとに生成して破棄**。非同期ランタイムなし、常駐スレッドなし。User-Agent `BrowserSelectorRust-Updater`、認証なし、`/repos/{repo}/releases?per_page=20`、本文サイズ上限（API 2 MB / sums 64 KB / zip 64 MB / インストーラ 128 MB）、`https_only`。403/429 を含む失敗はログのみ。ダウンロード先は `%LOCALAPPDATA%\BrowserSelectorRust\updates\`、SHA256SUMS 欠落・不一致はファイル削除して中止（コード署名なし。唯一の信頼の根は C# と同じ）。zip からは固定名 `browser-selector.exe` だけを取り出し（パス展開なし、書き込みサイズ上限、`MZ` 確認）、`self_replace` で置換。**置換に失敗したら**（Program Files で書込不可など）検証済みインストーラを `/SILENT` で起動（昇格が必要なら ShellExecute で通常起動）、なければリリースページを開く。旧 exe は置換成功時以外は触らない。
+- **UI スレッド側は `update_ui.rs`**: 状態 `Idle/Checking/UpToDate/Available/Applying/Failed/PageOpened`。確認・適用はそれぞれ**都度起動して終わる**スレッド（結果は `invoke_from_event_loop`）。タイミングは、イベントループが回るとき（ダイレクト起動は対象外）に起動 8 秒後の 1 回、常駐ならさらに `slint::Timer` の 1 時間ごと。どちらも `CheckForUpdates` かつ `LastUpdateCheckUtc` から `UpdateCheckInterval` 時間以上のときだけ確認。成功時に `LastUpdateCheckUtc` を保存（失敗は保存しない = 次の tick で再試行）。見つかった更新は `update.json`（設定フォルダ）に保存し、非常駐でも次回のピッカーでバナーを出せる（起動時に現在版・スキップ版と照合して破棄）。
+- **通知**: Slint の `SystemTrayIcon` にバルーン API はないので、**ピッカー下部の非モーダルバナー**（「v1.2.0 が利用可能 — 今すぐ更新 / このバージョンをスキップ / 後で」。ダウンロード中は文言のみ、失敗時は理由表示）。設定「更新」タブに現在版・最終確認（UTC）・状態・「今すぐ確認」「更新を適用」「スキップ」を追加（即時実行、保存不要）。「今すぐ確認」はスキップ版も報告する。メッセージボックスは使わない。ロケール 3 ファイルに 3 キー追加（`Settings.App.CurrentVersion`, `Update.Notification.Later`, `Update.Status.ReleasePageOpened`）。他は既存キーを流用。
+- **再起動**: 置換後にイベントループを終了 → 単一インスタンス枠を解放 → 新 exe を起動（常駐なら `--tray`、非常駐は元のコマンドライン）。設定画面の保存は、更新タブが書く `LastUpdateCheckUtc`/`SkippedUpdateVersion` をディスクから読み直して上書きを防ぐ。
+- **隠しフラグ**: `--print-version [ファイル]`（stdout またはファイルへバージョンだけ）、`--update-now [再起動引数…]`（間隔を無視して確認・適用し、置換後に `<exe> <引数>`（既定 `--tray`）を起動。失敗は終了コード 1）。どちらもヘルプには載せない。
+
+### 追加した依存と exe サイズ
+- `ureq 3.5`（`rustls`、ring + webpki-roots）、`sha2 0.11`（bs-core）、`zip 9.9`（`deflate-flate2` のみ。miniz_oxide）、`self-replace 1.5`、`serde_json`（bs-app にも。bs-core と同一）。クレート数（`cargo tree` の一意数）は 330 → 388。
+- **release exe: 12,196,864 → 13,989,888 バイト（+1.79 MB、11.63 → 13.34 MiB）**。大半は rustls/ring と zip。
+
+### メモリ（release、E2E `resident_check_finds_the_update_and_memory_returns_to_baseline`）
+常駐（`--tray`、`CheckForUpdates=true`）の Private: **確認前（5 秒時点）2.34 MB → 確認完了 3 秒後 2.37 MB（+0.03 MB）**。確認スレッド・HTTP クライアント・TLS 状態は確認後に残らない。テストは確認後 < 8 MB、増分 < 1.5 MB を保証。ダウンロード・展開（zip 5 MB 級）中のピーク値は未計測。
+
+### テスト
+- 単体: `bs-core/src/update.rs` 11 件（SemVer 順序、不正バージョン、リリース選択、アセット名、JSON、sums、SHA-256、ISO8601、期限判定、URL ポリシー）。
+- `crates/bs-app/tests/update.rs`（8 件、`std::net::TcpListener` の偽サーバー）: 更新検出 → ダウンロード → ハッシュ OK → **exe の複製を置換** → 再起動された新 exe が `--print-version` で 9.9.9 を出力（新 exe は実 exe のバージョン文字列を 9.9.9 にパッチしたもの）、ハッシュ不一致で中止し旧 exe がバイト一致で無傷、sums 欠落で zip を取りに行く前に中止、最新なら何もしない、常駐の自動確認（1 回の API 呼び出し、`LastUpdateCheckUtc` 保存、`update.json`、メモリ）、未来日時の時刻は期限切れ扱い、ピッカーのバナー表示と「後で」で消える、「スキップ」で `SkippedUpdateVersion` 保存。User-Agent も検証。
+- CI: `ci.yml` に更新テストを追加、`release.yml`（タグ `v*` → ビルド → zip + `SHA256SUMS.txt` → GitHub Release）を新規追加。
+
+### 未検証
+- **実際の GitHub API / HTTPS / リダイレクト**（objects.githubusercontent.com 経由のダウンロード）。リポジトリ未作成のため。TLS（rustls）のハンドシェイク自体も通っていない（テストは平文ループバックのみ）。ルート証明書は webpki-roots（企業プロキシの独自 CA は未対応）。
+- Program Files にインストールした exe での置換失敗 → インストーラ `/SILENT` / リリースページへのフォールバック（コードのみ。インストーラ自体は Phase 9）。
+- 設定「更新」タブの見た目と 3 ボタンの実クリック（Slint のコンパイルと状態更新のコードのみ。ピッカーのバナーは画面キャプチャとクリックで確認済み）、ロケール 3 言語での文言の見た目（幅が狭いと文言が省略される）、バナーがタイルと重なる極小ウィンドウ。
+- 非常駐で元のコマンドラインを使う再起動（URL 付きで開いたピッカーからの更新）、トレイのバルーン通知（Slint 非対応のため未実装）。
+- 置換直後の旧 exe 削除ヘルパー（`self-replace` の `.__selfdelete__.exe`）は E2E で消えることを確認したが、ウイルス対策ソフトが介入する環境は未確認。

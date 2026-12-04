@@ -103,6 +103,7 @@ pub fn open(
     browsers::hook(&ui, &shared);
     rules::hook(&ui, &shared);
     forms::hook(&ui, &shared);
+    crate::update_ui::hook_settings(&ui);
 
     let (s, w) = (shared.clone(), weak.clone());
     ui.on_save(move || with(&s, &w, |st, ui| st.save(ui)));
@@ -169,6 +170,12 @@ impl State {
     fn try_save(&mut self, ui: &SettingsWindow) -> Result<bool, String> {
         let invalid = |i: settings_edit::Invalid| self.i18n.get(i.key()).to_owned();
         let mut app = self.app.clone();
+        // The updater writes these while the window is open; do not overwrite them with the
+        // copy read at open time.
+        if let Ok(disk) = self.store.load::<AppSettings>() {
+            app.last_update_check_utc = disk.last_update_check_utc;
+            app.skipped_update_version = disk.skipped_update_version;
+        }
         let mut visual = self.visual.clone();
         let mut log = self.log.clone();
         forms::read(ui, &mut app, &mut visual, &mut log).map_err(invalid)?;

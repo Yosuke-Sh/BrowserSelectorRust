@@ -18,3 +18,5 @@ jobs:
       - run: cargo test --workspace
       # End-to-end: drives the real exe through Win32 (needs the interactive desktop of the runner).
       - run: cargo test --release -p bs-app --test e2e -- --test-threads=1
+      # Updater against a fake release server on loopback (no network).
+      - run: cargo test --release -p bs-app --test update -- --test-threads=1

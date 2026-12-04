@@ -183,11 +183,19 @@ impl Sandbox {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_browser-selector"));
+        self.command_for(Path::new(env!("CARGO_BIN_EXE_browser-selector")), args)
+    }
+
+    /// Same sandbox for another copy of the exe (the updater tests replace a copy).
+    pub fn command_for(&self, exe: &Path, args: &[&str]) -> Command {
+        let mut c = Command::new(exe);
         c.args(args)
             .env("APPDATA", &self.root)
+            .env("LOCALAPPDATA", &self.root)
             .env("BS_INSTANCE_NAME", &self.instance)
             .env("BS_REG_NAME", &self.reg_name)
+            // Never the real GitHub: a closed loopback port unless a test starts a fake server.
+            .env("BS_UPDATE_API", "http://127.0.0.1:9")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -212,6 +220,10 @@ impl Drop for Sandbox {
 pub struct Proc(Option<Child>);
 
 impl Proc {
+    pub fn from_command(mut c: Command) -> Proc {
+        Proc(Some(c.spawn().unwrap()))
+    }
+
     fn child(&mut self) -> &mut Child {
         self.0.as_mut().unwrap()
     }
