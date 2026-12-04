@@ -16,3 +16,10 @@ URLを開くブラウザを選ぶ Windows 用ツールの Rust 移植版です�
 ## ビルド
 
 `cargo build --release -p bs-app`（Visual Studio Build Tools の C++ が必要）。出力は `target\release\browser-selector.exe` です。
+
+## テスト
+
+- 単体テスト: `cargo test --workspace`
+- E2E テスト（実際の exe を起動してウィンドウを Win32 で確認）: `cargo test --release -p bs-app --test e2e -- --test-threads=1`
+  - 画面のあるデスクトップ上で実行してください。テスト中は一時フォルダの設定を使い、ブラウザの起動やレジストリ登録は行いません。
+  - 実行中はキー入力やウィンドウが一時的に出ます。メモリのテストは release ビルドのときだけ実行されます。

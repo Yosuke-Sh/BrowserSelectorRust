@@ -379,6 +379,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
 
     let ui = Picker::new()?;
     let frameless = !app_settings.show_title_bar;
+    ui.set_on_top(app_settings.always_on_top);
     ui.set_frameless(frameless); // before show(): the window is created with these decorations
     ui.global::<Theme>().set_dark(dark);
     ui.set_initial_width(width as f32);

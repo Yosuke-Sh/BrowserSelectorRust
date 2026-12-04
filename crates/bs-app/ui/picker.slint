@@ -17,6 +17,7 @@ export component Picker inherits Window {
     in property <bool> show-url-input: true;
     in property <bool> show-browser-name: true;
     in property <bool> show-focus: true;
+    in property <bool> on-top: true;          // AlwaysOnTop
     in property <bool> frameless: true;       // ShowTitleBar=false: no system title bar, drag by background
     in property <bool> backdrop-active;       // DWM Mica/Acrylic is on: draw nothing behind the content
     in property <length> tile-width: 120px;
@@ -38,7 +39,7 @@ export component Picker inherits Window {
     // `Window` background shows through where nothing is drawn; transparent lets Mica through.
     background: root.backdrop-active ? transparent : Theme.window-bg;
     no-frame: root.frameless;
-    always-on-top: true;
+    always-on-top: root.on-top;
     preferred-width: root.initial-width;
     preferred-height: root.initial-height;
     title: "BrowserSelector";

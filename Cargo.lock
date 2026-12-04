@@ -411,9 +411,11 @@ dependencies = [
  "bs-win",
  "log",
  "raw-window-handle",
+ "serde_json",
  "slint",
  "slint-build",
  "uuid",
+ "windows 0.101.0",
  "winresource",
 ]
 

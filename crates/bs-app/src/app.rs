@@ -290,7 +290,7 @@ impl App {
                     }
                     Err(e) => {
                         log::error!("picker failed: {e}");
-                        message_box::error(APP_NAME, &e.to_string());
+                        message_box::error(self.owner(), APP_NAME, &e.to_string());
                         false
                     }
                 }
@@ -309,13 +309,28 @@ impl App {
         log_mem(self.debug_mem, "after direct launch");
         if let Err(e) = result {
             log::error!("launch failed: {e}");
-            message_box::error(
-                loaded.i18n.get("MessageBox.Error"),
-                &loaded.i18n.format("Log.BrowserLaunchError", &[&e]),
-            );
+            let text = loaded.i18n.format("Log.BrowserLaunchError", &[&e]);
+            // A picker that is already open shows the error inline instead of a modal box.
+            if let Some(ui) = self.picker.borrow().as_ref() {
+                ui.set_error_text(text.into());
+            } else {
+                message_box::error(self.owner(), loaded.i18n.get("MessageBox.Error"), &text);
+            }
             return false;
         }
         true
+    }
+
+    /// Native handle of an open window, to own message boxes (an owner-less box would land
+    /// behind the always-on-top picker).
+    fn owner(&self) -> Option<isize> {
+        let settings = self.settings.borrow();
+        let picker = self.picker.borrow();
+        settings
+            .as_ref()
+            .map(|ui| ui.window())
+            .or(picker.as_ref().map(|ui| ui.window()))
+            .and_then(picker::native_hwnd)
     }
 
     /// Drops the picker (if any); everything it held is freed with it.
@@ -335,7 +350,7 @@ impl App {
             Ok(ui) => *self.settings.borrow_mut() = Some(ui),
             Err(e) => {
                 log::error!("settings window failed: {e}");
-                message_box::error(APP_NAME, &e.to_string());
+                message_box::error(self.owner(), APP_NAME, &e.to_string());
             }
         }
     }
@@ -375,29 +390,39 @@ pub fn run() -> ExitCode {
 
     // No settings and no instance logic needed for these two.
     if opts.show_help {
-        message_box::info(APP_NAME, cli::HELP_TEXT);
+        message_box::info(None, APP_NAME, cli::HELP_TEXT);
         return ExitCode::SUCCESS;
     }
     if opts.show_version {
-        message_box::info(APP_NAME, &format!("{APP_NAME} v{}", bs_core::version()));
+        message_box::info(
+            None,
+            APP_NAME,
+            &format!("{APP_NAME} v{}", bs_core::version()),
+        );
         return ExitCode::SUCCESS;
     }
 
     // Fast path: a second process hands its command line over and leaves, before anything
     // heavy (Slint, settings) is initialised. The handler only runs in the primary.
-    let instance = single_instance::acquire(|message| {
+    let on_message = |message: String| {
         let _ = slint::invoke_from_event_loop(move || {
             with_app(|app| {
                 app.launch(cli::parse(ipc::decode(&message)));
             });
         });
-    });
+    };
+    // BS_INSTANCE_NAME lets the end-to-end tests run beside a real instance.
+    let instance = match std::env::var("BS_INSTANCE_NAME") {
+        Ok(name) if !name.is_empty() => single_instance::acquire_named(&name, on_message),
+        _ => single_instance::acquire(on_message),
+    };
     let _primary = match instance {
         Ok(Instance::Secondary(second)) => {
             return match second.send(&ipc::encode(&args)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     message_box::error(
+                        None,
                         APP_NAME,
                         &format!("Could not reach the running instance: {e}"),
                     );

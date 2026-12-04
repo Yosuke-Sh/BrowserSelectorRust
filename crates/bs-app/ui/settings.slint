@@ -28,6 +28,8 @@ export component SettingsWindow inherits Window {
     in property <bool> dark;
     in property <bool> keep-on-top;     // opened on top of the (always-on-top) picker
     in property <string> error;         // save error shown in the footer
+    in property <string> notice;        // non-error note in the footer (restart required)
+    property <bool> overlay-open: BrowserDialog.open || RuleDialog.open || IconDialog.open;
 
     callback save();
     callback cancel();
@@ -42,9 +44,28 @@ export component SettingsWindow inherits Window {
     min-height: 480px;
 
     // Rust sets `dark` after the component is created, so react to the change (init runs too early).
+    // A dialog just opened: the control that was clicked is now hidden, so take the focus.
+    changed overlay-open => { if root.overlay-open { esc-scope.focus(); } }
+
     changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
 
+    // Hidden while a dialog overlay is up: invisible items are skipped by Tab, so the focus
+    // cannot wander to controls underneath the dialog.
+    // Esc closes the open dialog. This scope also sees keys from the (hidden) control that had
+    // the focus when the dialog opened, so no focus juggling is needed.
+    esc-scope := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape && root.overlay-open {
+                if BrowserDialog.open { BrowserDialog.cancel(); }
+                else if RuleDialog.open { RuleDialog.cancel(); }
+                else { IconDialog.cancel(); }
+                return accept;
+            }
+            reject
+        }
+
     VerticalLayout {
+        visible: !root.overlay-open;
         padding: 12px;
         spacing: 10px;
 
@@ -59,10 +80,11 @@ export component SettingsWindow inherits Window {
 
         HorizontalLayout {
             spacing: 8px;
-            ErrorText { text: root.error; vertical-alignment: center; horizontal-stretch: 1; }
+            ErrorText { text: root.error != "" ? root.error : root.notice; color: root.error != "" ? #d13438 : Palette.foreground; vertical-alignment: center; horizontal-stretch: 1; }
             Button { text: Tr.t("Common.Save"); primary: true; min-width: 110px; horizontal-stretch: 0; clicked => { root.save(); } }
             Button { text: Tr.t("Common.Cancel"); min-width: 110px; horizontal-stretch: 0; clicked => { root.cancel(); } }
         }
+    }
     }
 
     // Dialogs are overlays in this window: created only while open, so they cost nothing otherwise.

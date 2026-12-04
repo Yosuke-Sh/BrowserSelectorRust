@@ -152,13 +152,13 @@ impl State {
         match self.try_save(ui) {
             Ok(restart_needed) => {
                 ui.set_error("".into());
-                app::request_close_settings();
                 if restart_needed {
-                    let text = self.i18n.get("Settings.RestartRequiredMessage").to_owned();
-                    let title = self.i18n.get("SettingsWindow.Title").to_owned();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        bs_win::message_box::info(&title, &text);
-                    });
+                    // Saved already; stay open so the note is seen (no modal box that could end
+                    // up behind another window). Cancel / close finishes.
+                    let note = self.i18n.get("Settings.RestartRequiredMessage");
+                    ui.set_notice(note.into());
+                } else {
+                    app::request_close_settings();
                 }
             }
             Err(message) => ui.set_error(message.into()),
