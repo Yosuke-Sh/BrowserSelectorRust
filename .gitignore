@@ -6,3 +6,4 @@ target/
 
 target-*/
 !assets/icons/*.png
+!assets/images/*.png
