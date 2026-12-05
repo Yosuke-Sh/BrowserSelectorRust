@@ -5,6 +5,15 @@
 - ドキュメントを整備: README の全面更新、`docs/USER_MANUAL.md`（使い方・設定・URL ルール・トラブルシューティング）、`docs/MIGRATION_FROM_WPF.md`（WPF 版との機能差分・設定の引き継ぎ・共存）、`docs/ARCHITECTURE.md`（構成解説）を追加
 - `--help` の使用法の表記を実際の実行ファイル名（`browser-selector.exe`）に修正
 
+## [0.9.1]
+
+- Windows の「既定のアプリ」に「bs-app」と表示される問題を修正（exe の FileDescription / ProductName を設定し、ProgID に `Application\ApplicationName` を登録）
+- `SHA256SUMS.txt` の改行を LF に統一
+- タグが `0.x.y`（メジャーバージョン 0）の場合も自動でプレリリース扱いに
+- 設定保存時、ファイルが一時的にロックされていて置換に失敗した場合は再試行
+- ログのローテーション: 起動時に 14 日より古いログファイルを削除
+- E2E テスト（ピッカーのバナー）を安定化
+
 ## [0.9.0]
 
 BrowserSelector（WPF 版）の Rust 移植版、最初の配布候補です。

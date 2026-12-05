@@ -111,7 +111,16 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path).inspect_err(|_| {
+    // A virus scanner or another reader can briefly lock the target on Windows.
+    let mut result = fs::rename(&tmp, path);
+    for _ in 1..5 {
+        if !matches!(&result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        result = fs::rename(&tmp, path);
+    }
+    result.inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
 }

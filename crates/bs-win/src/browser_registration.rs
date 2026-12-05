@@ -57,6 +57,14 @@ pub fn register(app: &str, display: &str, description: &str, exe: &str) -> io::R
         set(&format!(r"{caps}\{section}"), name, &prog)?;
         let class = format!(r"Software\Classes\{prog}");
         set(&class, "", &format!("{display} {label}"))?;
+        // Name and icon "Default apps" shows for this ProgID (else it reads the exe's resource).
+        set(&format!(r"{class}\Application"), "ApplicationName", display)?;
+        set(
+            &format!(r"{class}\Application"),
+            "ApplicationIcon",
+            &format!("{exe},0"),
+        )?;
+        set(&format!(r"{class}\DefaultIcon"), "", &format!("{exe},0"))?;
         set(
             &format!(r"{class}\shell\open\command"),
             "",
@@ -134,6 +142,14 @@ mod tests {
             format!("{app}.htm")
         );
         assert_eq!(read(REGISTERED_APPS, &app).unwrap(), caps);
+        assert_eq!(
+            read(
+                &format!(r"Software\Classes\{app}.https\Application"),
+                "ApplicationName"
+            )
+            .unwrap(),
+            "Test App"
+        );
         assert_eq!(
             read(
                 &format!(r"Software\Classes\{app}.http\shell\open\command"),

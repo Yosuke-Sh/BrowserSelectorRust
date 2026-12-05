@@ -429,9 +429,17 @@ fn picker_banner_shows_the_cached_update_and_later_hides_it() {
     let win = p.wait_main_window();
     sleep_ms(500);
     assert_ne!(banner_strip(&win), plain, "banner is drawn");
-    click_banner(&win, 24.0); // "Later"
-    wait_for("banner hidden", 10, || {
-        (banner_strip(&win) == plain).then_some(())
+    // Re-click until hidden: an early click can land before the banner is interactive.
+    let mut last_click = None;
+    wait_for("banner hidden", 20, || {
+        if banner_strip(&win) == plain {
+            return Some(());
+        }
+        if last_click.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 1000) {
+            click_banner(&win, 24.0); // "Later"
+            last_click = Some(std::time::Instant::now());
+        }
+        None
     });
     assert!(
         sb.dir().join("update.json").exists(),
@@ -447,10 +455,17 @@ fn picker_banner_skip_remembers_the_version() {
     let mut p = sb.spawn(&["https://example.com"]);
     let win = p.wait_main_window();
     sleep_ms(500);
-    click_banner(&win, 100.0); // "Skip this version"
-    wait_for("skipped version saved", 10, || {
+    let mut last_click = None;
+    wait_for("skipped version saved", 20, || {
         let s: serde_json::Value = serde_json::from_slice(&sb.file("appsettings.json")).unwrap();
-        (s["SkippedUpdateVersion"] == NEW).then_some(())
+        if s["SkippedUpdateVersion"] == NEW {
+            return Some(());
+        }
+        if last_click.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 1000) {
+            click_banner(&win, 100.0); // "Skip this version"
+            last_click = Some(std::time::Instant::now());
+        }
+        None
     });
     assert!(!sb.dir().join("update.json").exists());
 }

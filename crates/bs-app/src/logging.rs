@@ -56,6 +56,39 @@ fn log_path(settings: &LogSettings, dir: &Path, now: &DateTime) -> PathBuf {
     ))
 }
 
+const KEEP_DAYS: i64 = 14;
+
+/// True for `<prefix>_<yyyyMMdd>.<suffix>` whose date stamp sorts before `cutoff` (same format).
+fn is_expired(name: &str, prefix: &str, suffix: &str, cutoff: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|r| r.strip_prefix('_'))
+        .and_then(|r| r.strip_suffix(suffix))
+        .and_then(|r| r.strip_suffix('.'))
+        .is_some_and(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()) && d < cutoff)
+}
+
+fn delete_old_logs(settings: &LogSettings, dir: &Path) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let cutoff = time::from_unix(secs - KEEP_DAYS * 86_400, 0).date_stamp();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if is_expired(
+            &name,
+            &settings.log_file_prefix,
+            &settings.log_file_suffix,
+            &cutoff,
+        ) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// Starts logging if both `EnableLogging` flags (appsettings and logsettings) allow it, or if
 /// `force` is set (`--debug-mem` must be able to write its numbers). Failures are silent:
 /// logging must never stop the picker from starting.
@@ -72,6 +105,7 @@ pub fn init(app: &AppSettings, settings: &LogSettings, dir: &Path, force: bool) 
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    delete_old_logs(settings, dir);
     let Ok(file) = OpenOptions::new().create(true).append(true).open(&path) else {
         return;
     };
@@ -95,6 +129,16 @@ mod tests {
             format_line(&t, log::Level::Warn, "hi"),
             "[2023-11-14 22:13:20.000] [WARN] hi\n"
         );
+    }
+
+    #[test]
+    fn expired_logs() {
+        let e = |n| is_expired(n, "BrowserSelector", "log", "20231101");
+        assert!(e("BrowserSelector_20231031.log"));
+        assert!(!e("BrowserSelector_20231101.log"));
+        assert!(!e("BrowserSelector_20231215.log"));
+        assert!(!e("Other_20200101.log"));
+        assert!(!e("BrowserSelector_2020.log"));
     }
 
     #[test]

@@ -32,7 +32,6 @@
     "TrayMenu.Show": "Show",
     "TrayMenu.OpenWithDefaultBrowser": "Open with Default Browser",
     "TrayMenu.Settings": "Settings",
-    "TrayMenu.OpenSettingsFolder": "Open settings folder",
     "TrayMenu.Exit": "Exit",
     "Common.OK": "OK",
     "Common.Cancel": "Cancel",

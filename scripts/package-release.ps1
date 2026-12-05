@@ -14,5 +14,6 @@ Compress-Archive -Path "$root\target\release\browser-selector.exe" -DestinationP
 # "<hex>  <file name>", same format as the WPF release (the updater parses it).
 $assets = @("browser-selector-$version-x64.zip", "BrowserSelectorRust-Setup-$version.exe")
 $lines = $assets | ForEach-Object { "$((Get-FileHash -Algorithm SHA256 -Path "$dist\$_").Hash.ToLower())  $_" }
-$lines | Set-Content -Path "$dist\SHA256SUMS.txt" -Encoding utf8NoBOM
+# LF endings, UTF-8 without BOM
+[IO.File]::WriteAllText("$dist\SHA256SUMS.txt", ($lines -join "`n") + "`n")
 Get-Content "$dist\SHA256SUMS.txt"

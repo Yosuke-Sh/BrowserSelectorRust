@@ -32,7 +32,6 @@
     "TrayMenu.Show": "显示",
     "TrayMenu.OpenWithDefaultBrowser": "使用默认浏览器打开",
     "TrayMenu.Settings": "设置",
-    "TrayMenu.OpenSettingsFolder": "打开设置文件夹",
     "TrayMenu.Exit": "退出",
     "Common.OK": "确定",
     "Common.Cancel": "取消",

@@ -8,6 +8,10 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../../assets/icons/app.ico");
         res.set_manifest_file("app.manifest");
+        // Windows shows FileDescription as the app name (e.g. in "Default apps"); the default
+        // would be the crate name "bs-app".
+        res.set("FileDescription", "BrowserSelector (Rust)");
+        res.set("ProductName", "BrowserSelector (Rust)");
         res.compile().expect("resource compile failed");
     }
 }

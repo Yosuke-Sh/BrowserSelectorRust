@@ -35,7 +35,7 @@ jobs:
             exit 1
           }
           "VERSION=$version" >> $env:GITHUB_OUTPUT
-          "PRERELEASE=$($version.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "PRERELEASE=$(($version.Contains('-') -or $version.StartsWith('0.')).ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
