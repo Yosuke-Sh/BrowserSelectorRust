@@ -1,6 +1,6 @@
 # Fills packaging/winget/ for a release from dist/SHA256SUMS.txt and writes the result to
 # dist/winget/<version>/. Submit that folder to microsoft/winget-pkgs yourself.
-# Usage: scripts/update-winget-manifest.ps1 -Version 0.9.1
+# Usage: scripts/update-winget-manifest.ps1 -Version 0.9.2
 param([Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent

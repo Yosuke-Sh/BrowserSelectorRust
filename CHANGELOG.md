@@ -5,6 +5,11 @@
 - ドキュメントを整備: README の全面更新、`docs/USER_MANUAL.md`（使い方・設定・URL ルール・トラブルシューティング）、`docs/MIGRATION_FROM_WPF.md`（WPF 版との機能差分・設定の引き継ぎ・共存）、`docs/ARCHITECTURE.md`（構成解説）を追加
 - `--help` の使用法の表記を実際の実行ファイル名（`browser-selector.exe`）に修正
 
+## [0.9.2]
+
+- 設定の「更新」タブの「今すぐ確認」で、保存前の「プレリリースを含める」の状態が反映されず、プレリリースが見つからなかった問題を修正
+- E2E テスト（バージョン表示のメッセージボックス、自動起動の保存）を安定化
+
 ## [0.9.1]
 
 - Windows の「既定のアプリ」に「bs-app」と表示される問題を修正（exe の FileDescription / ProductName を設定し、ProgID に `Application\ApplicationName` を登録）

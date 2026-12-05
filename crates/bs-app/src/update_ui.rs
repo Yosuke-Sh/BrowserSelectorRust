@@ -119,7 +119,7 @@ fn maybe_check() {
             unix_now(),
         )
     {
-        start_check(false);
+        start_check(false, None);
     }
 }
 
@@ -164,7 +164,8 @@ fn set_status(status: Status) {
 // ---------------------------------------------------------------- actions
 
 /// "Check now" (and the timer). `manual` also reports the skipped version.
-pub fn start_check(manual: bool) {
+/// `prereleases`: the Update tab's checkbox, which may not be saved yet.
+pub fn start_check(manual: bool, prereleases: Option<bool>) {
     let busy = STATE.with(|s| matches!(s.borrow().status, Status::Checking(_) | Status::Applying));
     let Some(dir) = app::data_dir().filter(|_| !busy) else {
         return;
@@ -174,7 +175,10 @@ pub fn start_check(manual: bool) {
     let spawned = std::thread::Builder::new()
         .name("update-check".into())
         .spawn(move || {
-            let s = settings(&SettingsStore::new(&dir));
+            let mut s = settings(&SettingsStore::new(&dir));
+            if let Some(p) = prereleases {
+                s.include_prereleases = p;
+            }
             let result = upd::check(&Endpoint::from_env(), &s, !manual);
             let _ = slint::invoke_from_event_loop(move || checked(result));
         });
@@ -185,9 +189,9 @@ pub fn start_check(manual: bool) {
     }
 }
 
-/// Settings-tab button.
-pub fn check_now() {
-    start_check(true);
+/// Settings-tab button: uses the checkbox as shown, saved or not.
+pub fn check_now(prereleases: bool) {
+    start_check(true, Some(prereleases));
 }
 
 fn checked(result: Result<Option<Update>, Failure>) {
@@ -452,7 +456,12 @@ fn render_settings(ui: &SettingsWindow, i18n: &I18n, app_settings: &AppSettings)
 /// Connects the Update tab buttons.
 pub fn hook_settings(ui: &SettingsWindow) {
     let d = ui.global::<UpdateData>();
-    d.on_check_now(check_now);
+    let weak = ui.as_weak();
+    d.on_check_now(move || {
+        if let Some(ui) = weak.upgrade() {
+            check_now(ui.global::<UpdateData>().get_prereleases());
+        }
+    });
     d.on_apply(apply);
     d.on_skip(skip);
 }
