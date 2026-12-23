@@ -29,10 +29,13 @@ jobs:
             Write-Error "Tag '${{ github.ref_name }}' is not vMAJOR.MINOR.PATCH[-pre]"
             exit 1
           }
-          $cargo = (Select-String -Path crates/bs-app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ($cargo -ne ($version -replace '-.*$', '')) {
-            Write-Error "Cargo.toml version $cargo does not match tag $version"
-            exit 1
+          # Exact match, including -rc.1: the exe, the file names and the updater all use it.
+          foreach ($crate in 'bs-core', 'bs-win', 'bs-app') {
+            $cargo = (Select-String -Path "crates/$crate/Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+            if ($cargo -cne $version) {
+              Write-Error "crates/$crate/Cargo.toml version $cargo does not match tag $version"
+              exit 1
+            }
           }
           "VERSION=$version" >> $env:GITHUB_OUTPUT
           "PRERELEASE=$(($version.Contains('-') -or $version.StartsWith('0.')).ToString().ToLower())" >> $env:GITHUB_OUTPUT

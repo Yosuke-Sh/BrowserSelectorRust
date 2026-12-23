@@ -407,6 +407,19 @@ mod tests {
     }
 
     #[test]
+    fn release_candidate_updates_to_the_final_version() {
+        let rels = [
+            release("v1.0.0-rc.1", true, false),
+            release("v1.0.0", false, false),
+        ];
+        let u = select_update(&rels, &v("1.0.0-rc.1"), false, "").unwrap();
+        assert_eq!(u.version, "1.0.0");
+        assert_eq!(u.zip.unwrap().name, "browser-selector-1.0.0-x64.zip");
+        // Never back to the candidate, even with prereleases on.
+        assert_eq!(select_update(&rels, &v("1.0.0"), true, ""), None);
+    }
+
+    #[test]
     fn update_finds_assets_by_name() {
         let u = select_update(&[release("v1.2.0", false, false)], &v("1.0.0"), false, "").unwrap();
         assert_eq!(u.zip.unwrap().name, "browser-selector-1.2.0-x64.zip");
