@@ -28,6 +28,7 @@ export component Picker inherits Window {
     in property <length> initial-width: 800px;
     in property <length> initial-height: 600px;
     in-out property <int> focused-index: 0;
+    changed focused-index => { grid.reveal(); }
     in-out property <string> url;
     in-out property <string> error-text;
     // update notice (non-modal strip at the bottom)
@@ -140,21 +141,42 @@ export component Picker inherits Window {
             accepted => { root.launch(root.focused-index, false); }
         }
 
-        // Wrap-style grid: position = (column, row) computed from the index.
-        for item[i] in root.browsers: BrowserTile {
-            x: (root.width - root.columns * root.cell-w) / 2 + Math.mod(i, root.columns) * root.cell-w + Theme.tile-margin;
-            y: root.grid-y + Math.floor(i / root.columns) * root.cell-h + Theme.tile-margin;
-            width: root.tile-width;
-            height: root.tile-height;
-            item: item;
-            focused: root.show-focus && root.focused-index == i;
-            icon-size: root.icon-size;
-            show-name: root.show-browser-name;
-            default-label: root.default-label;
-            moved => { root.activity(); }
-            activated(keep-open) => {
-                root.focused-index = i;
-                root.launch(i, keep-open);
+        // Wrap-style grid: position = (column, row) computed from the index. It scrolls only when
+        // the rows do not fit; then the bottom strip is left to the gear and the update banner.
+        grid := Flickable {
+            property <length> content: Math.ceil(root.browsers.length / root.columns) * root.cell-h;
+            // Scrolls as little as needed to show the focused row.
+            function reveal() {
+                self.viewport-y = Math.min(
+                    Math.max(self.viewport-y, -Math.floor(root.focused-index / root.columns) * root.cell-h),
+                    self.height - (Math.floor(root.focused-index / root.columns) + 1) * root.cell-h);
+            }
+            y: root.grid-y;
+            width: root.width;
+            height: self.content <= root.height - root.grid-y
+                ? root.height - root.grid-y
+                : root.height - root.grid-y - (root.show-update ? 50px : 36px);
+            viewport-height: Math.max(self.content, self.height);
+            interactive: false; // the wheel still scrolls; dragging stays with the window
+            init => { self.reveal(); }
+            changed height => { self.reveal(); }
+            flicked => { root.activity(); }
+
+            for item[i] in root.browsers: BrowserTile {
+                x: (root.width - root.columns * root.cell-w) / 2 + Math.mod(i, root.columns) * root.cell-w + Theme.tile-margin;
+                y: Math.floor(i / root.columns) * root.cell-h + Theme.tile-margin;
+                width: root.tile-width;
+                height: root.tile-height;
+                item: item;
+                focused: root.show-focus && root.focused-index == i;
+                icon-size: root.icon-size;
+                show-name: root.show-browser-name;
+                default-label: root.default-label;
+                moved => { root.activity(); }
+                activated(keep-open) => {
+                    root.focused-index = i;
+                    root.launch(i, keep-open);
+                }
             }
         }
 

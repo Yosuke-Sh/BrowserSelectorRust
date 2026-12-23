@@ -300,6 +300,75 @@ fn picker_with_gradient_and_shadows_stays_under_35_mb() {
     assert!(mb < 35.0, "Private = {mb:.1} MB");
 }
 
+/// The browsers that do not fit are reached by scrolling: the focused tile is always in view.
+#[test]
+fn arrow_keys_scroll_the_focused_tile_into_view() {
+    const VK_LEFT: u16 = 0x25;
+    const VK_RIGHT: u16 = 0x27;
+    let _g = serial();
+    let sb = Sandbox::with_visual(
+        |a| a["BackdropMode"] = json!(4),
+        |v| v["FocusColor"] = json!("#FF0000"),
+    );
+    // 20 tiles in a 491x300 window: most of them are below the bottom edge.
+    let mut list: serde_json::Value = serde_json::from_slice(&sb.file("browsers.json")).unwrap();
+    let recorder = list[1].clone();
+    let many: Vec<_> = (0..20)
+        .map(|i| {
+            let mut b = recorder.clone();
+            b["Id"] = json!(format!("00000000-0000-0000-0000-0000000001{i:02}"));
+            b["IsDefault"] = json!(i == 19); // focused at start
+            b["DisplayOrder"] = json!(i);
+            b
+        })
+        .collect();
+    list = json!(many);
+    std::fs::write(sb.dir().join("browsers.json"), list.to_string()).unwrap();
+
+    let mut p = sb.spawn(&[URL]);
+    let w = p.wait_main_window();
+    sleep_ms(700);
+    // The focus ring is the only pure red on screen; a tile in view shows all four sides.
+    let ring_pixels = || {
+        let shot = w.capture();
+        let (cw, ch) = w.client_size();
+        (0..ch)
+            .flat_map(|y| (0..cw).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.pixel(&shot, x, y) == (255, 0, 0))
+            .count()
+    };
+    let first = ring_pixels();
+    assert!(first > 300, "ring on the last tile at start: {first}");
+    w.key(VK_RIGHT, None); // wraps to the first tile
+    sleep_ms(500);
+    let last = ring_pixels();
+    assert!(
+        last > first * 9 / 10,
+        "ring on the first tile: {last} vs {first}"
+    );
+    w.key(VK_LEFT, None); // and back to the last
+    sleep_ms(500);
+    let back = ring_pixels();
+    assert!(
+        back > first * 9 / 10,
+        "ring back on the last tile: {back} vs {first}"
+    );
+
+    // A tile in the scrolled grid still takes clicks: click the middle of the ring.
+    let shot = w.capture();
+    let (cw, ch) = w.client_size();
+    let red: Vec<(i32, i32)> = (0..ch)
+        .flat_map(|y| (0..cw).map(move |x| (x, y)))
+        .filter(|&(x, y)| w.pixel(&shot, x, y) == (255, 0, 0))
+        .collect();
+    let mid = |v: Vec<i32>| (v.iter().min().unwrap() + v.iter().max().unwrap()) / 2;
+    w.click(
+        mid(red.iter().map(|p| p.0).collect()),
+        mid(red.iter().map(|p| p.1).collect()),
+    );
+    assert_eq!(sb.wait_records(1), [URL]);
+}
+
 // ---------------------------------------------------------------- settings window
 
 #[test]
