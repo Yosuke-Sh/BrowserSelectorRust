@@ -62,7 +62,7 @@ main
 
 ```
 開く:   picker::open(Config)  → ウィンドウ生成 → *app.picker = Some(ui)     picker.rs
-閉じる: request_close() → invoke_from_event_loop → App::close_picker（差し替わった後のピッカーは閉じない）        app.rs / 402
+閉じる: request_close() → invoke_from_event_loop → App::close_picker（差し替わった後のピッカーは閉じない）        app.rs
           ├ close_picker_window(): take() して hide → drop
           ├ bs_win::memory::trim()   (K32EmptyWorkingSet)                    memory.rs
           └ 常駐でなく、他に窓もなければ quit_event_loop
@@ -104,7 +104,7 @@ main
 - **モデル**: タイル一覧は `VecModel`（`picker.rs` の `ui.set_browsers(Rc::new(VecModel::from(items)).into())`）。`.slint` 側は `for` で並べます。
 - **`global` による分担**: `Theme`（色と寸法）、`Look`（Rust が算出した見た目の値）、各タブの `XxxData`（`GeneralData` など）。Rust は `ui.global::<...>()` で読み書きします。タブごとに自分の `global` を持たせて、設定の State と 1 対 1 に対応させています。
 - **文字列**: `ui/tr.slint` の `global Tr` に `pure callback t(string) -> string` があり、Rust が `bs-core` の `I18n` につなぎます（`settings/mod.rs`）。`.slint` は `Tr.t("Key")` と書くだけです。ロケールのキーが全言語に存在するかは、テストが `.slint` を走査して確認します。
-- **ソフトウェアレンダラの制約**: アルファ合成ができないので、半透明の色は `bs-core/src/appearance.rs` の `resolve`で不透明色に変換してから渡します。影も「ずらした不透明な角丸矩形」で表現します。
+- **ソフトウェアレンダラの制約**: アルファ合成ができないので、半透明の色は `bs-core/src/appearance.rs` の `resolve` で不透明色に変換してから渡します。影も「ずらした不透明な角丸矩形」で表現します。
 - **Win32 との橋渡し**: Slint のウィンドウから HWND を取り（`picker.rs` の `native_hwnd`）、`bs_win::dwm::apply` などに渡します。
 
 ## 8. テスト戦略
