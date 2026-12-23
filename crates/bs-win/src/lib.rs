@@ -16,4 +16,5 @@ pub mod registry;
 pub mod shell;
 pub mod single_instance;
 pub mod theme;
+pub mod uninstall;
 pub mod window;
