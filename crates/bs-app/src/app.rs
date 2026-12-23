@@ -132,12 +132,11 @@ pub fn log_mem(enabled: bool, label: &str) {
     }
 }
 
-/// Launches `browsers[index]` and records the usage (`UseCount`, `LastUsed`) in browsers.json.
+/// Launches `b` and records the usage (`UseCount`, `LastUsed`) in browsers.json.
 /// A failed save is only logged: the browser did start.
 pub fn launch_browser(
     store: &SettingsStore,
-    browsers: &mut Vec<Browser>,
-    index: usize,
+    b: &Browser,
     url: &str,
     i18n: &I18n,
 ) -> io::Result<()> {
@@ -146,15 +145,27 @@ pub fn launch_browser(
         let text = i18n.format("Error.UrlTooLong", &[&length, &cli::MAX_URL_LENGTH]);
         return Err(io::Error::new(io::ErrorKind::InvalidInput, text));
     }
-    let b = &mut browsers[index];
     log::info!("launching {} ({}) with {url}", b.name, b.executable_path);
     bs_win::launch::launch(&b.executable_path, &b.arguments, url)?;
+    record_use(store, b.id);
+    Ok(())
+}
+
+/// Counts a launch on the file as it is now, not as it was when the picker opened, so that
+/// changes saved meanwhile survive. Nothing is written if the browser is not in it.
+fn record_use(store: &SettingsStore, id: Uuid) {
+    let mut browsers = match store.load_browsers() {
+        Ok(list) => list,
+        Err(e) => return log::warn!("usage not recorded; browsers.json: {e}"),
+    };
+    let Some(b) = browsers.iter_mut().find(|b| b.id == id) else {
+        return log::warn!("usage not recorded; browser {id} is not in browsers.json");
+    };
     b.use_count += 1;
     b.last_used = time::utc_now().iso8601();
-    if let Err(e) = store.save(browsers) {
+    if let Err(e) = store.save(&browsers) {
         log::warn!("could not save browsers.json: {e}");
     }
-    Ok(())
 }
 
 /// Loads browsers.json; detects (and saves) browsers when the file is missing or empty.
@@ -418,13 +429,13 @@ impl App {
     }
 
     fn launch_direct(&self, id: Uuid, opts: &Options, loaded: Loaded) -> bool {
-        let mut browsers = loaded.browsers;
         let url = url::add_protocol_if_needed(opts.url.as_deref().unwrap_or_default());
-        let result = browsers
+        let result = loaded
+            .browsers
             .iter()
-            .position(|b| b.id == id)
+            .find(|b| b.id == id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "browser not found"))
-            .and_then(|i| launch_browser(&self.store(), &mut browsers, i, &url, &loaded.i18n));
+            .and_then(|b| launch_browser(&self.store(), b, &url, &loaded.i18n));
         log_mem(self.debug_mem, "after direct launch");
         if let Err(e) = result {
             log::error!("launch failed: {e}");
@@ -728,6 +739,28 @@ mod tests {
                 browser("Off", true, false),
             ],
         )
+    }
+
+    #[test]
+    fn usage_is_recorded_only_for_a_browser_in_a_readable_file() {
+        let dir = std::env::temp_dir().join(format!("bs-record-use-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::new(&dir);
+        let file = dir.join("browsers.json");
+        let b = browser("Chrome", true, true);
+
+        record_use(&store, b.id); // no file: none is created
+        assert!(!file.exists());
+        std::fs::write(&file, "{ damaged").unwrap();
+        record_use(&store, b.id);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ damaged");
+
+        store.save(&vec![b.clone()]).unwrap();
+        record_use(&store, Uuid::new_v4());
+        assert_eq!(store.load_browsers().unwrap()[0].use_count, 0);
+        record_use(&store, b.id);
+        assert_eq!(store.load_browsers().unwrap()[0].use_count, 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

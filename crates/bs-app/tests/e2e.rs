@@ -718,3 +718,34 @@ fn links_racing_with_quit_are_not_lost() {
         }
     }
 }
+
+// ---------------------------------------------------------------- settings changed meanwhile
+
+#[test]
+fn a_launch_does_not_roll_back_browsers_edited_while_the_picker_was_open() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let browsers =
+        || -> serde_json::Value { serde_json::from_slice(&sb.file("browsers.json")).unwrap() };
+    let used = browsers()[0]["UseCount"].as_i64().unwrap_or(0);
+
+    let mut p = sb.spawn(&[URL]);
+    let picker = p.wait_main_window();
+    sleep_ms(500);
+    let mut edited = browsers();
+    let mut added = edited[0].clone();
+    added["Id"] = json!("00000000-0000-0000-0000-000000000009");
+    added["Name"] = json!("Added");
+    added["IsDefault"] = json!(false);
+    added["DisplayOrder"] = json!(2);
+    edited.as_array_mut().unwrap().push(added);
+    std::fs::write(sb.dir().join("browsers.json"), edited.to_string()).unwrap();
+
+    picker.enter();
+    assert_eq!(p.wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [URL]);
+    let after = browsers();
+    assert_eq!(after.as_array().unwrap().len(), 2, "{after}");
+    assert_eq!(after[0]["UseCount"], json!(used + 1));
+    assert_eq!(after[1]["Name"], json!("Added"));
+}
