@@ -147,8 +147,8 @@ export component Picker inherits Window {
             property <length> content: Math.ceil(root.browsers.length / root.columns) * root.cell-h;
             // Scrolls as little as needed to show the focused row.
             function reveal() {
-                self.viewport-y = Math.min(
-                    Math.max(self.viewport-y, -Math.floor(root.focused-index / root.columns) * root.cell-h),
+                self.content-y = Math.min(
+                    Math.max(self.content-y, -Math.floor(root.focused-index / root.columns) * root.cell-h),
                     self.height - (Math.floor(root.focused-index / root.columns) + 1) * root.cell-h);
             }
             y: root.grid-y;
@@ -156,7 +156,7 @@ export component Picker inherits Window {
             height: self.content <= root.height - root.grid-y
                 ? root.height - root.grid-y
                 : root.height - root.grid-y - (root.show-update ? 50px : 36px);
-            viewport-height: Math.max(self.content, self.height);
+            content-height: Math.max(self.content, self.height);
             interactive: false; // the wheel still scrolls; dragging stays with the window
             init => { self.reveal(); }
             changed height => { self.reveal(); }
