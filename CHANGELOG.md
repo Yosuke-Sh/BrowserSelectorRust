@@ -1,6 +1,6 @@
 # 変更履歴
 
-## [未リリース]
+## [0.9.3]
 
 - MIT の `LICENSE` と第三者ライセンス一覧（`THIRD-PARTY-LICENSES.txt`）を、zip とインストーラに同梱。README に「Made with Slint」バッジを追加
 - リリースのタグと `Cargo.toml` のバージョンを、`-rc.1` などを含めて完全一致させるように変更

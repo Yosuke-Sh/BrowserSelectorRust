@@ -3,10 +3,10 @@
 ; /DMyAppVersion=x.y.z[-pre] is passed by the build script; /DSourceExe=<path> points at the built exe.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.9.2"
+  #define MyAppVersion "0.9.3"
 #endif
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "0.9.2.0"
+  #define MyAppNumericVersion "0.9.3.0"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\target\release\browser-selector.exe"
