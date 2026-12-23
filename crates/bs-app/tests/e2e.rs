@@ -663,11 +663,27 @@ fn export_writes_the_saved_settings_to_the_chosen_file() {
     while !target.exists() && Instant::now() < end {
         sleep_ms(50);
     }
-    let files: Vec<_> = std::fs::read_dir(&sb.root)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert!(target.exists(), "no export: {files:?}\n{}", sb.log_text());
+    if !target.exists() {
+        // Where did it go? Names only, from the places a dialog falls back to.
+        let home = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        let places = [
+            sb.root.clone(),
+            home.join("Documents"),
+            home.join("Desktop"),
+            ".".into(),
+        ];
+        for json in places
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+        {
+            println!("found {}", json.display());
+        }
+        panic!("no export at {}\n{}", target.display(), sb.log_text());
+    }
     sleep_ms(200); // until it is fully written
     let text = std::fs::read(&target).unwrap();
     let bundle = bs_core::bundle::Bundle::parse(&text).unwrap();

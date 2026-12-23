@@ -22,6 +22,7 @@ use windows::Win32::System::ProcessStatus::{
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::Win32::UI::Controls::EM_SETSEL;
 use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -30,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL,
     IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR,
     WM_COMMAND, WM_GETICON, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_SETTEXT,
+    WM_MOUSEMOVE,
 };
 use windows::core::{BOOL, Owned, PWSTR};
 
@@ -581,10 +582,14 @@ pub fn choose_file(p: &mut Proc, path: &Path, preset: &str) {
     });
     sleep_ms(1500);
     let typed = path.to_string_lossy();
-    let name: Vec<u16> = typed.encode_utf16().chain([0]).collect();
-    // SAFETY: WM_SETTEXT is marshalled across processes; `name` outlives the call.
+    // Typed over the preset like a user would: on CI (Windows Server) the save dialog showed a
+    // name set with WM_SETTEXT, but saved somewhere else.
+    // SAFETY: plain messages without pointers.
     unsafe {
-        SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(name.as_ptr() as isize)));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        for c in typed.encode_utf16() {
+            SendMessageW(edit, WM_CHAR, Some(WPARAM(c as usize)), None);
+        }
     }
     sleep_ms(300);
     assert_eq!(edit_text(edit), typed, "the file name box changed");
