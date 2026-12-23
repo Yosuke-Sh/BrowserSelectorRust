@@ -389,6 +389,97 @@ fn the_log_keeps_only_scheme_and_host_of_urls() {
     assert!(!log.contains("secret"), "{log}");
 }
 
+/// A picker counting down, with the centre of the default tile and an empty spot (client pixels).
+/// Driven by window messages, so it also works on a locked desktop.
+fn counting_picker() -> (Sandbox, Proc, Win, (i32, i32), (i32, i32)) {
+    let sb = Sandbox::with_visual(
+        |a| {
+            a["DefaultDelay"] = json!(4);
+            a["BackdropMode"] = json!(4);
+        },
+        |v| v["FocusColor"] = json!("#FF0000"),
+    );
+    sb.use_recorder();
+    // Keep a real cursor out of the way: its own move would become the baseline.
+    // SAFETY: plain call; it just fails on a locked desktop.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetCursorPos(0, 0);
+    }
+    let mut p = sb.spawn(&[URL]);
+    let w = p.wait_main_window();
+    sleep_ms(700);
+    let shot = w.capture();
+    let (cw, ch) = w.client_size();
+    let red: Vec<(i32, i32)> = (0..ch)
+        .flat_map(|y| (0..cw).map(move |x| (x, y)))
+        .filter(|&(x, y)| w.pixel(&shot, x, y) == (255, 0, 0))
+        .collect();
+    let mid = |v: Vec<i32>| (v.iter().min().unwrap() + v.iter().max().unwrap()) / 2;
+    let tile = (
+        mid(red.iter().map(|p| p.0).collect()),
+        mid(red.iter().map(|p| p.1).collect()),
+    );
+    (sb, p, w, tile, (6, ch - 6))
+}
+
+fn post_at(w: &Win, msg: u32, wparam: usize, (x, y): (i32, i32)) {
+    w.post(msg, wparam, (y as isize) << 16 | (x as isize & 0xFFFF));
+}
+
+/// Windows sends a move when a window appears under a resting cursor: that is not the user.
+#[test]
+fn the_first_mouse_move_does_not_cancel_the_countdown() {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE;
+    let _g = serial();
+    for over_tile in [true, false] {
+        let (sb, mut p, w, tile, empty) = counting_picker();
+        post_at(&w, WM_MOUSEMOVE, 0, if over_tile { tile } else { empty });
+        assert_eq!(p.wait_exit(20), 0);
+        assert_eq!(sb.wait_records(1), [URL], "over_tile={over_tile}");
+    }
+}
+
+#[test]
+fn moving_clicking_or_scrolling_the_mouse_cancels_the_countdown() {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL};
+    let _g = serial();
+    for case in [
+        "tile to empty",
+        "empty to tile",
+        "empty",
+        "click",
+        "url box",
+        "wheel",
+    ] {
+        let (sb, _p, w, tile, empty) = counting_picker();
+        let (from, to) = match case {
+            "tile to empty" => (tile, empty),
+            "empty to tile" => (empty, tile),
+            _ => (empty, (empty.0 + 1, empty.1)), // one pixel is enough
+        };
+        post_at(&w, WM_MOUSEMOVE, 0, from);
+        sleep_ms(100);
+        match case {
+            "click" => post_at(&w, WM_LBUTTONDOWN, 1, from),
+            // The URL field is at y = 60..96 (logical).
+            "url box" => {
+                let at = (w.client_size().0 / 2, (78.0 * w.scale()) as i32);
+                post_at(&w, WM_LBUTTONDOWN, 1, at);
+            }
+            // The wheel message carries screen coordinates; the position is not used.
+            "wheel" => w.post(WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, 0),
+            _ => post_at(&w, WM_MOUSEMOVE, 0, to),
+        }
+        sleep_ms(4500); // past the countdown
+        assert!(
+            sb.log_text().contains("countdown cancelled by user input"),
+            "{case}: {}",
+            sb.log_text()
+        );
+        assert!(sb.records().is_empty(), "{case}");
+    }
+}
+
 // ---------------------------------------------------------------- settings window
 
 #[test]

@@ -8,6 +8,7 @@ export component UrlBox inherits Rectangle {
 
     callback edited;
     callback accepted;
+    callback focused;                 // clicked into the field
 
     height: 36px;
     border-radius: 6px;
@@ -35,5 +36,6 @@ export component UrlBox inherits Rectangle {
         vertical-alignment: center;
         edited => { root.edited(); }
         accepted => { root.accepted(); }
+        changed has-focus => { if self.has-focus { root.focused(); } }
     }
 }

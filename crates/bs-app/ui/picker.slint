@@ -71,13 +71,31 @@ export component Picker inherits Window {
         background: @linear-gradient(Look.grad-angle, Look.grad-start 0%, Look.grad-end 100%);
     }
 
+    // The first move only tells where the cursor rests: Windows sends one when the window opens
+    // under it. A move to any other window position is the user's.
+    property <Point> resting;
+    property <bool> has-resting;
+    function pointer-at(p: Point) {
+        if !self.has-resting {
+            self.resting = p;
+            self.has-resting = true;
+        } else if Math.abs(p.x - self.resting.x) > 0.1px || Math.abs(p.y - self.resting.y) > 0.1px {
+            self.activity(); // 0.1px only absorbs float rounding between tiles and background
+        }
+    }
+
     // Mouse movement anywhere (tiles report their own, see BrowserTile.moved).
     TouchArea {
         pointer-event(e) => {
-            if e.kind == PointerEventKind.move { root.activity(); }
+            if e.kind == PointerEventKind.move { root.pointer-at({ x: self.mouse-x, y: self.mouse-y }); }
+            if e.kind == PointerEventKind.down { root.activity(); }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.frameless {
                 root.drag-window();
             }
+        }
+        scroll-event => {
+            root.activity();
+            reject
         }
     }
 
@@ -139,6 +157,7 @@ export component Picker inherits Window {
             placeholder: root.url-placeholder;
             edited => { root.activity(); root.error-text = ""; }
             accepted => { root.launch(root.focused-index, false); }
+            focused => { root.activity(); }
         }
 
         // Wrap-style grid: position = (column, row) computed from the index. It scrolls only when
@@ -172,7 +191,8 @@ export component Picker inherits Window {
                 icon-size: root.icon-size;
                 show-name: root.show-browser-name;
                 default-label: root.default-label;
-                moved => { root.activity(); }
+                moved(p) => { root.pointer-at(p); }
+                pressed => { root.activity(); }
                 activated(keep-open) => {
                     root.focused-index = i;
                     root.launch(i, keep-open);
@@ -199,9 +219,9 @@ export component Picker inherits Window {
             skip-text: root.update-skip-text;
             later-text: root.update-later-text;
             busy: root.update-busy;
-            apply => { root.update-apply(); }
-            skip => { root.update-skip(); }
-            later => { root.update-later(); }
+            apply => { root.activity(); root.update-apply(); }
+            skip => { root.activity(); root.update-skip(); }
+            later => { root.activity(); root.update-later(); }
         }
 
         // Settings gear, bottom-right corner: out of the way of the tiles and the title.
@@ -220,7 +240,7 @@ export component Picker inherits Window {
                 font-size: 16px;
             }
             gear := TouchArea {
-                clicked => { root.open-settings(); }
+                clicked => { root.activity(); root.open-settings(); }
             }
         }
     }
