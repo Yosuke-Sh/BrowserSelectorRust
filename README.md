@@ -2,6 +2,10 @@
 
 URL を開くブラウザを、そのつど選べる Windows 用ツールです。WPF 版 [BrowserSelector](https://github.com/Yosuke-Sh/BrowserSelector) を、Rust の学習と「常駐時のメモリ使用量の最小化」を目的に移植しました。バージョンは 0.9.0（リリース候補）です。
 
+[<img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="48">](https://slint.dev)
+
+画面の描画には [Slint](https://slint.dev) を、Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0 のもとで使用しています。
+
 ## 特徴
 
 - **ブラウザ選択ウィンドウ**: インストール済みブラウザ（Chrome / Edge / Firefox / Brave など）をタイルで表示し、クリック・矢印キー・ホットキーで起動します。
