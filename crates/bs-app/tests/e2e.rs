@@ -9,6 +9,7 @@ mod common;
 
 use common::*;
 use serde_json::json;
+use std::time::{Duration, Instant};
 use windows::Win32::UI::WindowsAndMessaging::WM_CLOSE;
 
 const URL: &str = "https://example.com";
@@ -657,8 +658,18 @@ fn export_writes_the_saved_settings_to_the_chosen_file() {
     let (mut p, w) = transfer_window(&sb);
     click_footer(&w, EXPORT_X);
     let target = sb.root.join("exported.json");
-    choose_file(&mut p, &target);
-    let text = wait_for("export file", 10, || std::fs::read(&target).ok());
+    choose_file(&mut p, &target, "BrowserSelector-settings");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !target.exists() && Instant::now() < end {
+        sleep_ms(50);
+    }
+    let files: Vec<_> = std::fs::read_dir(&sb.root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(target.exists(), "no export: {files:?}\n{}", sb.log_text());
+    sleep_ms(200); // until it is fully written
+    let text = std::fs::read(&target).unwrap();
     let bundle = bs_core::bundle::Bundle::parse(&text).unwrap();
     assert_eq!(bundle.browsers.len(), 2);
     sleep_ms(500);
@@ -688,7 +699,7 @@ fn import_asks_first_and_a_later_save_keeps_the_imported_settings() {
     let (mut p, w) = transfer_window(&sb);
 
     click_footer(&w, IMPORT_X);
-    choose_file(&mut p, &broken);
+    choose_file(&mut p, &broken, "");
     wait_for("refusal", 10, || {
         sb.log_text()
             .contains("settings import refused")
@@ -699,7 +710,7 @@ fn import_asks_first_and_a_later_save_keeps_the_imported_settings() {
 
     // Esc on the confirmation changes nothing.
     click_footer(&w, IMPORT_X);
-    choose_file(&mut p, &file);
+    choose_file(&mut p, &file, "");
     sleep_ms(800);
     w.esc();
     sleep_ms(800);
@@ -708,7 +719,7 @@ fn import_asks_first_and_a_later_save_keeps_the_imported_settings() {
 
     // By keyboard: Tab to "Import", Space.
     click_footer(&w, IMPORT_X);
-    choose_file(&mut p, &file);
+    choose_file(&mut p, &file, "");
     sleep_ms(800);
     w.key(0x09, Some('\t'));
     sleep_ms(300);

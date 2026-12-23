@@ -29,8 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetClientRect, GetForegroundWindow, GetLayeredWindowAttributes,
     GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL,
     IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR,
-    WM_COMMAND, WM_GETICON, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_SETTEXT,
+    WM_COMMAND, WM_GETICON, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_SETTEXT,
 };
 use windows::core::{BOOL, Owned, PWSTR};
 
@@ -545,16 +545,15 @@ impl Win {
     }
 }
 
-/// Types `path` into the process's native open / save dialog and confirms it.
-pub fn choose_file(p: &mut Proc, path: &Path) {
+/// Types `path` into the process's native open / save dialog and confirms it. `preset` is the
+/// start of the name the dialog opens with ("" for none).
+pub fn choose_file(p: &mut Proc, path: &Path, preset: &str) {
     let pid = p.pid();
     let dialog = wait_for("file dialog", 15, || {
         windows_of(pid)
             .into_iter()
             .find(|w| w.visible && w.is_dialog())
     });
-    // The name box is filled once the dialog has finished loading.
-    sleep_ms(1500);
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         // SAFETY: `l` is the `&mut Vec` passed to EnumChildWindows below, alive for the call.
         unsafe {
@@ -564,22 +563,31 @@ pub fn choose_file(p: &mut Proc, path: &Path) {
         }
         true.into()
     }
-    let mut edits: Vec<isize> = Vec::new();
-    // SAFETY: the callback only runs during this call.
-    unsafe {
-        let _ = EnumChildWindows(
-            Some(dialog.h()),
-            Some(each),
-            LPARAM(&mut edits as *mut _ as isize),
-        );
-    }
-    let name: Vec<u16> = path.to_string_lossy().encode_utf16().chain([0]).collect();
-    // The first visible edit box is the file name (the others appear only while renaming).
-    let edit = HWND(*edits.first().expect("file name box") as *mut c_void);
+    // Found by its preset name, which also shows that the dialog has filled it in.
+    let edit = wait_for("file name box", 15, || {
+        let mut edits: Vec<isize> = Vec::new();
+        // SAFETY: the callback only runs during this call.
+        unsafe {
+            let _ = EnumChildWindows(
+                Some(dialog.h()),
+                Some(each),
+                LPARAM(&mut edits as *mut _ as isize),
+            );
+        }
+        edits
+            .into_iter()
+            .map(|h| HWND(h as *mut c_void))
+            .find(|&h| edit_text(h).starts_with(preset))
+    });
+    sleep_ms(1500);
+    let typed = path.to_string_lossy();
+    let name: Vec<u16> = typed.encode_utf16().chain([0]).collect();
     // SAFETY: WM_SETTEXT is marshalled across processes; `name` outlives the call.
     unsafe {
         SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(name.as_ptr() as isize)));
     }
+    sleep_ms(300);
+    assert_eq!(edit_text(edit), typed, "the file name box changed");
     dialog.post(WM_COMMAND, 1, 0); // IDOK
     wait_for("file dialog to close", 15, || {
         windows_of(pid)
@@ -587,6 +595,21 @@ pub fn choose_file(p: &mut Proc, path: &Path) {
             .all(|w| !(w.visible && w.is_dialog()))
             .then_some(())
     });
+}
+
+/// Text of an edit box in another process (GetWindowText does not read those).
+fn edit_text(h: HWND) -> String {
+    let mut buf = [0u16; 1024];
+    // SAFETY: WM_GETTEXT is marshalled across processes; WPARAM is the size of `buf`.
+    let n = unsafe {
+        SendMessageW(
+            h,
+            WM_GETTEXT,
+            Some(WPARAM(buf.len())),
+            Some(LPARAM(buf.as_mut_ptr() as isize)),
+        )
+    };
+    String::from_utf16_lossy(&buf[..n.0 as usize])
 }
 
 fn text_of(f: impl Fn(&mut [u16]) -> i32) -> String {
