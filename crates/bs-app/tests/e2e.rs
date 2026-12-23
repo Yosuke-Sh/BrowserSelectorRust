@@ -532,3 +532,64 @@ fn saving_settings_toggles_autostart_from_the_registry_state() {
 
 /// Position of the "start with Windows" checkbox in the settings window at 820 logical px.
 const AUTOSTART_BOX: (f64, f64) = (40.0, 222.0);
+
+// ---------------------------------------------------------------- the URL itself
+
+/// Escapes that change meaning when decoded.
+const ESCAPED: &str =
+    "https://a.test/login?next=https%3A%2F%2Fb.test%2F%3Fx%3D1%26y%3D2&z=C%23%20100%25#f%2Fg";
+
+fn recording_sandbox() -> Sandbox {
+    let sb = Sandbox::new(|_| {});
+    sb.use_recorder();
+    sb
+}
+
+#[test]
+fn urls_reach_the_browser_unchanged_by_every_route() {
+    let _g = serial();
+    let sb = recording_sandbox();
+
+    // Direct launch.
+    assert_eq!(sb.spawn(&["--silent", ESCAPED]).wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [ESCAPED]);
+
+    // Picker.
+    sb.clear_records();
+    let mut p = sb.spawn(&[ESCAPED]);
+    let picker = p.wait_main_window();
+    sleep_ms(500);
+    picker.enter();
+    assert_eq!(p.wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [ESCAPED]);
+
+    // Forwarded to a resident instance.
+    sb.clear_records();
+    let _resident = sb.spawn(&["--tray"]);
+    sleep_ms(1500);
+    assert_eq!(sb.spawn(&["--silent", ESCAPED]).wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [ESCAPED]);
+}
+
+#[test]
+fn an_overlong_url_is_reported_and_never_truncated() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let url = |len: usize| format!("https://a.test/{}", "a".repeat(len - 15));
+
+    let longest = url(bs_core::cli::MAX_URL_LENGTH);
+    assert_eq!(sb.spawn(&["--silent", &longest]).wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [longest]);
+
+    sb.clear_records();
+    let mut p = sb.spawn(&["--silent", &url(bs_core::cli::MAX_URL_LENGTH + 1)]);
+    let pid = p.pid();
+    let dlg = wait_for("error box", 15, || {
+        windows_of(pid)
+            .into_iter()
+            .find(|w| w.visible && w.is_dialog())
+    });
+    dlg.post(WM_CLOSE, 0, 0);
+    assert_eq!(p.wait_exit(10), 1);
+    assert!(sb.wait_records(0).is_empty());
+}

@@ -65,6 +65,31 @@ pub fn sleep_ms(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
+// ---------------------------------------------------------------- recording browser
+
+/// Not a test: the dummy browser of [`Sandbox::use_recorder`] is this test binary itself,
+/// started as `<exe> --exact common::recorder "<url>"`. cmd.exe would mangle `%` and `&`.
+#[test]
+fn recorder() {
+    let Some(dir) = std::env::var_os("BS_RECORD_DIR") else {
+        return;
+    };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [.., name, url] = args.as_slice() else {
+        return; // a normal `cargo test` run
+    };
+    if name != "common::recorder" {
+        return;
+    }
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let id = std::process::id();
+    let tmp = dir.join(format!("{id}.tmp"));
+    std::fs::write(&tmp, url).unwrap();
+    let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    std::fs::rename(tmp, dir.join(format!("{nanos}-{id}.url"))).unwrap();
+}
+
 // ---------------------------------------------------------------- sandbox
 
 /// Temp `%APPDATA%` with fixture settings. Dropping it deletes the folder.
@@ -153,6 +178,49 @@ impl Sandbox {
         self.root.join("BrowserSelectorRust")
     }
 
+    /// Makes the recorder the only (and default) browser.
+    pub fn use_recorder(&self) {
+        let mut list: Value = serde_json::from_slice(&self.file("browsers.json")).unwrap();
+        let mut b = list[0].clone();
+        b["Name"] = json!("Recorder");
+        b["DisplayName"] = json!("Recorder");
+        b["ExecutablePath"] = json!(std::env::current_exe().unwrap());
+        b["Arguments"] = json!("--exact common::recorder");
+        list = json!([b]);
+        std::fs::write(self.dir().join("browsers.json"), list.to_string()).unwrap();
+    }
+
+    /// The URLs the recorder has received, oldest first.
+    pub fn records(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(self.root.join("records")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "url"))
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .collect()
+    }
+
+    /// Waits for `n` records, then a little longer so that a duplicate would show up.
+    pub fn wait_records(&self, n: usize) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(20);
+        while self.records().len() < n && Instant::now() < end {
+            sleep_ms(50);
+        }
+        sleep_ms(500);
+        self.records()
+    }
+
+    pub fn clear_records(&self) {
+        let _ = std::fs::remove_dir_all(self.root.join("records"));
+    }
+
     pub fn file(&self, name: &str) -> Vec<u8> {
         std::fs::read(self.dir().join(name)).unwrap()
     }
@@ -194,6 +262,7 @@ impl Sandbox {
             .env("LOCALAPPDATA", &self.root)
             .env("BS_INSTANCE_NAME", &self.instance)
             .env("BS_REG_NAME", &self.reg_name)
+            .env("BS_RECORD_DIR", self.root.join("records"))
             // Never the real GitHub: a closed loopback port unless a test starts a fake server.
             .env("BS_UPDATE_API", "http://127.0.0.1:9")
             .stdin(Stdio::null())

@@ -120,7 +120,34 @@ fn split_host_port(s: &str) -> Option<(&str, Option<u16>)> {
 fn has_known_scheme(url: &str) -> bool {
     ["http://", "https://", "ftp://", "file://"]
         .iter()
-        .any(|p| url.starts_with(p))
+        .any(|p| {
+            url.get(..p.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(p))
+        })
+}
+
+/// Decodes `%XX` escapes; `None` if the result is not valid UTF-8. Only for matching rules
+/// against readable text: the URL that is opened is never decoded.
+pub fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok());
+        match (bytes[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// `UrlService.AddProtocolIfNeeded(string)`: prefixes `https://` unless a known scheme is present.
@@ -216,6 +243,14 @@ mod tests {
         assert_eq!(add_protocol_if_needed("example.com"), "https://example.com");
         assert_eq!(add_protocol_if_needed("http://a.com"), "http://a.com");
         assert_eq!(add_protocol_if_needed(""), "");
+        assert_eq!(add_protocol_if_needed("HTTPS://a.com"), "HTTPS://a.com");
+    }
+
+    #[test]
+    fn decoding() {
+        assert_eq!(percent_decode("a%E3%81%82%20b").as_deref(), Some("aあ b"));
+        assert_eq!(percent_decode("a%zzb%").as_deref(), Some("a%zzb%"));
+        assert_eq!(percent_decode("a%FFb"), None);
     }
 
     #[test]

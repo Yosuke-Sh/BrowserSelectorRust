@@ -248,7 +248,13 @@ impl Session {
             ui.set_error_text(self.i18n.get("MessageBox.InputError").into());
             return;
         }
-        let result = app::launch_browser(&self.store, &mut self.browsers.borrow_mut(), index, &url);
+        let result = app::launch_browser(
+            &self.store,
+            &mut self.browsers.borrow_mut(),
+            index,
+            &url,
+            &self.i18n,
+        );
         match result {
             Ok(()) if self.close_after_launch && !keep_open => app::request_close(),
             Ok(()) => ui.set_error_text("".into()),

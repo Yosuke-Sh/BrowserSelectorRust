@@ -213,6 +213,7 @@
     "Log.LanguageChanged": "言語を {0} に変更しました",
     "Log.BrowserLaunchStart": "{0}を起動中...",
     "Log.BrowserLaunchComplete": "{0}を起動しました",
+    "Error.UrlTooLong": "URL が長すぎます（{0} 文字。上限は {1} 文字です）。",
     "Log.BrowserLaunchError": "ブラウザの起動に失敗しました: {0}",
     "Settings.Display.BackgroundSettings": "背景設定",
     "Settings.Display.WindowSettings": "ウィンドウ設定",

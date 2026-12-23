@@ -128,7 +128,13 @@ pub fn launch_browser(
     browsers: &mut Vec<Browser>,
     index: usize,
     url: &str,
+    i18n: &I18n,
 ) -> io::Result<()> {
+    let length = url.encode_utf16().count();
+    if length > cli::MAX_URL_LENGTH {
+        let text = i18n.format("Error.UrlTooLong", &[&length, &cli::MAX_URL_LENGTH]);
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, text));
+    }
     let b = &mut browsers[index];
     log::info!("launching {} ({}) with {url}", b.name, b.executable_path);
     bs_win::launch::launch(&b.executable_path, &b.arguments, url)?;
@@ -333,7 +339,7 @@ impl App {
             .iter()
             .position(|b| b.id == id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "browser not found"))
-            .and_then(|i| launch_browser(&self.store(), &mut browsers, i, &url));
+            .and_then(|i| launch_browser(&self.store(), &mut browsers, i, &url, &loaded.i18n));
         log_mem(self.debug_mem, "after direct launch");
         if let Err(e) = result {
             log::error!("launch failed: {e}");

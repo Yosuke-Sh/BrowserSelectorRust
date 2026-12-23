@@ -4,8 +4,10 @@ use lexopt::prelude::*;
 use std::ffi::OsString;
 use uuid::Uuid;
 
-/// Longest URL kept; longer arguments are truncated.
-pub const MAX_URL_LENGTH: usize = 8191;
+/// Longest URL that is opened, in UTF-16 units; longer ones are refused, never truncated.
+/// Leaves room for the exe and its arguments in Windows' 32,767 unit command line, and at
+/// 3 UTF-8 bytes per unit the forwarded message stays under the pipe's 64 KiB cap.
+pub const MAX_URL_LENGTH: usize = 20_000;
 
 pub const HELP_TEXT: &str = "\
 BrowserSelector - 複数ブラウザ選択・起動ツール
@@ -50,7 +52,7 @@ pub struct Options {
     pub show_help: bool,
     pub show_version: bool,
     pub test_mode: bool,
-    /// Last positional argument, truncated and percent-decoded; not validated here.
+    /// Last positional argument, exactly as given; not validated here.
     pub url: Option<String>,
     pub unrecognized: Vec<String>,
 }
@@ -118,7 +120,7 @@ where
                 if v.starts_with('-') {
                     opts.unrecognized.push(v); // e.g. "-" or anything after "--"
                 } else {
-                    opts.url = Some(normalize_url(&v));
+                    opts.url = Some(v);
                 }
             }
         }
@@ -140,36 +142,6 @@ fn flag_text(arg: &lexopt::Arg) -> String {
         Long(name) => format!("--{name}"),
         Value(v) => v.to_string_lossy().into_owned(),
     }
-}
-
-/// Truncates to [`MAX_URL_LENGTH`] chars, then percent-decodes (`Uri.UnescapeDataString`).
-fn normalize_url(url: &str) -> String {
-    let truncated: String = url.chars().take(MAX_URL_LENGTH).collect();
-    percent_decode(&truncated).unwrap_or(truncated)
-}
-
-/// Decodes `%XX` escapes; `None` if the result is not valid UTF-8.
-/// (.NET leaves only the invalid sequences escaped; here the whole string stays as given.)
-fn percent_decode(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|h| std::str::from_utf8(h).ok());
-        match (bytes[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
-            (b'%', Some(b)) => {
-                out.push(b);
-                i += 3;
-            }
-            (b, _) => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 #[cfg(test)]
@@ -258,22 +230,19 @@ mod tests {
             p(&["https://example.com/path"]).url.as_deref(),
             Some("https://example.com/path")
         );
-        assert_eq!(
-            p(&["https://example.com/%E3%81%82"]).url.as_deref(),
-            Some("https://example.com/あ")
-        );
+        // Never decoded: `%26`, `%23`, `%2F` mean something else than `&`, `#`, `/`.
+        for url in [
+            "https://a.com/%E3%81%82",
+            "https://a.com/?next=https%3A%2F%2Fb.com%2F%3Fx%3D1%26y%3D2&c=C%23%20%25",
+        ] {
+            assert_eq!(p(&[url]).url.as_deref(), Some(url));
+        }
         assert_eq!(
             p(&["https://a.com", "https://b.com"]).url.as_deref(),
             Some("https://b.com")
         );
-        let long = format!("https://example.com/{}", "a".repeat(9000));
-        assert_eq!(p(&[&long]).url.unwrap().chars().count(), MAX_URL_LENGTH);
-    }
-
-    #[test]
-    fn invalid_escapes_stay() {
-        assert_eq!(normalize_url("a%zzb%"), "a%zzb%");
-        assert_eq!(normalize_url("a%FFb"), "a%FFb"); // not UTF-8: left untouched
+        let long = format!("https://example.com/{}", "a".repeat(30_000));
+        assert_eq!(p(&[&long]).url.as_deref(), Some(long.as_str()));
     }
 
     #[test]

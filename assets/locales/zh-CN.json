@@ -213,6 +213,7 @@
     "Log.LanguageChanged": "语言已更改为 {0}",
     "Log.BrowserLaunchStart": "正在启动 {0}...",
     "Log.BrowserLaunchComplete": "已启动 {0}",
+    "Error.UrlTooLong": "URL 过长（{0} 个字符，上限为 {1} 个字符）。",
     "Log.BrowserLaunchError": "启动浏览器失败: {0}",
     "Settings.Display.BackgroundSettings": "背景设置",
     "Settings.Display.WindowSettings": "窗口设置",

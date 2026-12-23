@@ -213,6 +213,7 @@
     "Log.LanguageChanged": "Language changed to {0}",
     "Log.BrowserLaunchStart": "Launching {0}...",
     "Log.BrowserLaunchComplete": "Launched {0}",
+    "Error.UrlTooLong": "The URL is too long ({0} characters; the limit is {1}).",
     "Log.BrowserLaunchError": "Failed to launch browser: {0}",
     "Settings.Display.BackgroundSettings": "Background Settings",
     "Settings.Display.WindowSettings": "Window Settings",
