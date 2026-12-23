@@ -8,7 +8,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -70,29 +70,24 @@ pub fn sleep_ms(ms: u64) {
 
 // ---------------------------------------------------------------- recording browser
 
-/// Not a test: the dummy browser of [`Sandbox::use_recorder`] is this test binary itself,
-/// started as `<exe> --exact common::recorder "<url>"`. cmd.exe would mangle `%` and `&`.
-#[test]
-fn recorder() {
-    let Some(dir) = std::env::var_os("BS_RECORD_DIR") else {
-        return;
-    };
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [.., name, url] = args.as_slice() else {
-        return; // a normal `cargo test` run
-    };
-    if name != "common::recorder" {
-        return;
-    }
-    let dir = PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let id = std::process::id();
-    let tmp = dir.join(format!("{id}.tmp"));
-    std::fs::write(&tmp, url).unwrap();
-    let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    let done = dir.join(format!("{nanos}-{id}.url"));
-    // A virus scanner may hold the new file for a moment.
-    wait_for("record rename", 10, || std::fs::rename(&tmp, &done).ok());
+/// The dummy browser (`recorder.rs`), compiled once per test binary.
+fn recorder_exe() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join(concat!(
+            "recorder-",
+            env!("CARGO_CRATE_NAME"),
+            ".exe"
+        ));
+        let built = Command::new("rustc")
+            .args(["--edition", "2024", "-o"])
+            .arg(&exe)
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/recorder.rs"))
+            .status()
+            .unwrap();
+        assert!(built.success(), "could not build the recorder");
+        exe
+    })
 }
 
 // ---------------------------------------------------------------- sandbox
@@ -146,7 +141,7 @@ impl Sandbox {
         write("logsettings.json", &read("logsettings.json"));
         write("urlrules.json", &json!([])); // no rule may launch anything
 
-        // Slot 1 (default): an exe that does not exist; slot 2: cmd.exe, which exits at once.
+        // Slot 1 (default): an exe that does not exist; slot 2: the recorder, which exits at once.
         let template = read("browsers.json")[0].clone();
         let browser = |n: u32, name: &str, exe: &str, args: &str| {
             let mut b = template.clone();
@@ -165,7 +160,7 @@ impl Sandbox {
             "browsers.json",
             &json!([
                 browser(1, "Missing", r"C:\bs-e2e-does-not-exist\browser.exe", ""),
-                browser(2, "Dummy", r"C:\Windows\System32\cmd.exe", "/c exit"),
+                browser(2, "Dummy", &recorder_exe().to_string_lossy(), ""),
             ]),
         );
         Self {
@@ -189,8 +184,8 @@ impl Sandbox {
         let mut b = list[0].clone();
         b["Name"] = json!("Recorder");
         b["DisplayName"] = json!("Recorder");
-        b["ExecutablePath"] = json!(std::env::current_exe().unwrap());
-        b["Arguments"] = json!("--exact common::recorder");
+        b["ExecutablePath"] = json!(recorder_exe());
+        b["Arguments"] = json!("");
         list = json!([b]);
         std::fs::write(self.dir().join("browsers.json"), list.to_string()).unwrap();
     }
@@ -220,6 +215,14 @@ impl Sandbox {
         }
         sleep_ms(500);
         self.records()
+    }
+
+    /// Waits until no instance is left, including ones the test did not start itself (links
+    /// reopened by an exiting primary).
+    pub fn wait_idle(&self) {
+        wait_for("free instance slot", 20, || {
+            (!bs_win::single_instance::is_taken(&self.instance)).then_some(())
+        });
     }
 
     pub fn clear_records(&self) {

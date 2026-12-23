@@ -71,7 +71,7 @@ fn hotkey_launches_dummy_browser_and_exits() {
     let mut p = sb.spawn(&[URL]);
     let picker = p.wait_main_window();
     sleep_ms(500);
-    picker.key(0x32, Some('2')); // tile 2 = cmd.exe /c exit
+    picker.key(0x32, Some('2')); // tile 2 = the recorder, which exits at once
     assert_eq!(p.wait_exit(10), 0);
     assert!(sb.log_text().contains("launching Dummy"));
 }
@@ -658,6 +658,7 @@ fn a_link_forwarded_while_the_picker_closes_is_not_lost() {
     let _g = serial();
     let sb = recording_sandbox();
     for round in 0..16u64 {
+        sb.wait_idle();
         sb.clear_records();
         let mut first = sb.spawn(&["https://a.test/first"]);
         let picker = first.wait_main_window();
@@ -694,6 +695,7 @@ fn links_racing_with_quit_are_not_lost() {
     let _g = serial();
     let sb = recording_sandbox();
     for round in 0..8 {
+        sb.wait_idle();
         sb.clear_records();
         let resident = (round % 2 == 0).then(|| {
             let p = sb.spawn(&["--tray"]);
