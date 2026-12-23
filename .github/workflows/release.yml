@@ -18,7 +18,7 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Version from tag
         id: version
@@ -40,8 +40,10 @@ jobs:
           "VERSION=$version" >> $env:GITHUB_OUTPUT
           "PRERELEASE=$(($version.Contains('-') -or $version.StartsWith('0.')).ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # For THIRD-PARTY-LICENSES.txt. Pinned: about.toml works around a bug of this version.
       - name: Install cargo-about
@@ -51,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y --no-progress
+            choco install innosetup --version 6.7.1 -y --no-progress
           }
 
       # Builds the exe, the installer, the zip and SHA256SUMS.txt into dist/.
@@ -59,7 +61,7 @@ jobs:
         shell: pwsh
         run: ./scripts/package-release.ps1
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.ref_name }}
           name: BrowserSelectorRust ${{ github.ref_name }}
