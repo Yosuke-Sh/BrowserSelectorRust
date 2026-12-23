@@ -194,6 +194,18 @@ pub fn strip_protocol(url: &str, protocol: &str) -> Option<String> {
     })
 }
 
+/// A URL as it may appear in the log: scheme and host only. No path, query, user name or
+/// password, and nothing at all about local files.
+pub fn for_log(url: &str) -> String {
+    if is_local(url.trim()) {
+        return "(local file)".into();
+    }
+    ParsedUrl::parse(&add_protocol_if_needed(url)).map_or_else(
+        || "(unparsed URL)".into(),
+        |u| format!("{}://{}", u.scheme, u.host),
+    )
+}
+
 /// A local file or network share, as a path or a `file:` URL.
 pub fn is_local(url: &str) -> bool {
     is_local_path(url)
@@ -245,6 +257,21 @@ pub fn extract_domain(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn for_log_keeps_scheme_and_host_only() {
+        for (url, want) in [
+            ("https://u:p@Host.test:8443/a?b#c", "https://host.test"),
+            ("host.test/a?token=1", "https://host.test"),
+            ("u:p@host.test", "https://host.test"),
+            (r"C:\Users\me\a.html", "(local file)"),
+            (r"\\server\share\a.html", "(local file)"),
+            ("FILE:///c:/a.html", "(local file)"),
+            ("https://u:pa/ss@host.test", "(unparsed URL)"),
+        ] {
+            assert_eq!(for_log(url), want, "{url}");
+        }
+    }
 
     #[test]
     fn normalize_adds_https() {

@@ -369,6 +369,26 @@ fn arrow_keys_scroll_the_focused_tile_into_view() {
     assert_eq!(sb.wait_records(1), [URL]);
 }
 
+#[test]
+fn the_log_keeps_only_scheme_and_host_of_urls() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let file = sb.root.join("secret-dir").join("secret-page.html");
+    let urls = [
+        "https://secret-user:secret-pw@host.test/secret-path?secret-query#secret-fragment"
+            .to_owned(),
+        "browserselector://https://host.test/secret-protocol".to_owned(),
+        file.to_string_lossy().into_owned(),
+    ];
+    for url in &urls {
+        assert_eq!(sb.spawn(&["--silent", url]).wait_exit(20), 0);
+    }
+    assert_eq!(sb.wait_records(3).len(), 3);
+    let log = sb.log_text();
+    assert!(log.contains("https://host.test"), "{log}");
+    assert!(!log.contains("secret"), "{log}");
+}
+
 // ---------------------------------------------------------------- settings window
 
 #[test]

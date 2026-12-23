@@ -145,7 +145,8 @@ pub fn launch_browser(
         let text = i18n.format("Error.UrlTooLong", &[&length, &cli::MAX_URL_LENGTH]);
         return Err(io::Error::new(io::ErrorKind::InvalidInput, text));
     }
-    log::info!("launching {} ({}) with {url}", b.name, b.executable_path);
+    let shown = url::for_log(url);
+    log::info!("launching {} ({}) with {shown}", b.name, b.executable_path);
     bs_win::launch::launch(&b.executable_path, &b.arguments, url)?;
     record_use(store, b.id);
     Ok(())
@@ -636,7 +637,13 @@ pub fn run() -> ExitCode {
         &store.dir().join("logs"),
         debug_mem,
     );
-    log::info!("start: {opts:?}");
+    // The command line can carry passwords and tokens: only scheme and host are logged.
+    let shown = Options {
+        url: opts.url.as_deref().map(url::for_log),
+        unrecognized: vec!["(hidden)".into(); opts.unrecognized.len()],
+        ..opts.clone()
+    };
+    log::info!("start: {shown:?}");
     log::info!("process was created {started:.0} ms before main");
     log_mem(debug_mem, "main start");
     match imported {

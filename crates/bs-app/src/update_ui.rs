@@ -73,7 +73,8 @@ pub fn restart_if_requested() -> bool {
     {
         match std::process::Command::new(&exe).args(&args).spawn() {
             Ok(_) => {
-                log::info!("restarted {} {args:?}", exe.display());
+                // Not the arguments: they can be a URL.
+                log::info!("restarted {}", exe.display());
                 return true;
             }
             Err(e) => log::error!("could not restart after the update: {e}"),

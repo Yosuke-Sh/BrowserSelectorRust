@@ -31,7 +31,7 @@ BrowserSelector - 複数ブラウザ選択・起動ツール
   -v, --version           バージョン情報を表示します";
 
 /// Parsed command line.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
     pub delay: Option<u32>,
     pub browser_id: Option<Uuid>,
