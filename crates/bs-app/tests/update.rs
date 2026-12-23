@@ -430,7 +430,9 @@ fn picker_banner_shows_the_cached_update_and_later_hides_it() {
     let plain = {
         let sb = Sandbox::new(|a| a["CheckForUpdates"] = json!(true));
         let mut p = sb.spawn(&["https://example.com"]);
-        banner_strip(&p.wait_main_window())
+        let win = p.wait_main_window();
+        sleep_ms(500); // not before the first frame
+        banner_strip(&win)
     };
     let sb = Sandbox::new(|a| a["CheckForUpdates"] = json!(true));
     cached_update(&sb);

@@ -151,9 +151,11 @@ fn detect_with(
     // Rules refer to browsers by name, so two installs of one browser need different names.
     let mut names = HashSet::new();
     for b in &mut found {
-        if !names.insert(b.name.clone()) {
-            b.name = format!("{} (2)", b.name);
-            names.insert(b.name.clone());
+        let base = b.name.clone();
+        let mut n = 2;
+        while !names.insert(b.name.clone()) {
+            b.name = format!("{base} ({n})");
+            n += 1;
         }
     }
     found
@@ -196,17 +198,24 @@ mod tests {
         };
         let clients = vec![
             client("Google Chrome", r#""C:\M\chrome.exe""#), // same path as App Paths
+            client("Google Chrome", r"C:\P\chrome.exe"),
             client("Waterfox", r#""C:\W a\waterfox.exe" -osint"#),
             client("Unquoted", r"C:\Program Files\U\u.EXE -x"),
         ];
         let list = detect_with(read, clients, |_| true, None);
         assert_eq!(
             names(&list),
-            ["Google Chrome", "Google Chrome (2)", "Waterfox", "Unquoted"]
+            [
+                "Google Chrome",
+                "Google Chrome (2)",
+                "Google Chrome (3)",
+                "Waterfox",
+                "Unquoted"
+            ]
         );
         assert_eq!(list[1].executable_path, r"C:\U\chrome.exe");
-        assert_eq!(list[2].executable_path, r"C:\W a\waterfox.exe");
-        assert_eq!(list[3].executable_path, r"C:\Program Files\U\u.EXE");
+        assert_eq!(list[3].executable_path, r"C:\W a\waterfox.exe");
+        assert_eq!(list[4].executable_path, r"C:\Program Files\U\u.EXE");
     }
 
     #[test]
