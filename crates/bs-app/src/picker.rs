@@ -181,6 +181,7 @@ impl Session {
     /// Any user interaction stops the countdown and hides the badge.
     fn on_activity(&self) {
         if self.countdown.borrow_mut().pause() {
+            log::info!("countdown cancelled by user input");
             self.timer.stop();
             if let Some(ui) = self.ui.upgrade() {
                 ui.set_countdown(0);
