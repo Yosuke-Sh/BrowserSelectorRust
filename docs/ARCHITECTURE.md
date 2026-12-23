@@ -24,7 +24,7 @@ Rust の学習用に、このアプリの作りを説明します。コードの
 
 主なファイルは次のとおりです。
 
-- `bs-core`: `model/`（`url_rule.rs` など）、`rules.rs`、`cli.rs`、`url.rs`、`settings_store.rs`、`settings_edit.rs`、`appearance.rs`、`layout.rs`、`i18n.rs`、`update.rs`
+- `bs-core`: `model/`（`url_rule.rs` など）、`rules.rs`、`cli.rs`、`url.rs`、`settings_store.rs`、`settings_edit.rs`、`bundle.rs`（設定のエクスポート / インポートの検証と適用）、`appearance.rs`、`layout.rs`、`i18n.rs`、`update.rs`
 - `bs-win`: `registry.rs`（ブラウザ検出）、`icon.rs`、`launch.rs`、`single_instance.rs`、`dwm.rs`、`memory.rs`、`browser_registration.rs`、`autostart.rs`、`protocol.rs`、`window.rs`、`message_box.rs`、`uninstall.rs`
 - `bs-app`: `app.rs`（起動フローと状態）、`picker.rs`、`settings/`、`tray.rs`、`update.rs`（HTTP）、`update_ui.rs`（更新の状態機械）、`integration.rs`、`ui/*.slint`
 
@@ -54,6 +54,7 @@ main
 - **同じ経路を通る**: 最初の起動も、パイプで転送されてきた起動も、`App::launch`（`app.rs`）を通ります。`launch` は呼ばれるたびに全設定ファイルを読み直します（`app.rs` の `load_all`）。
 - **URL は書き換えない**: 受け取った URL は、デコードも切り詰めもせずに渡します（20,000 文字を超える場合はエラー）。変えるのは、スキームのない文字列への `https://` の付加、ローカルパスの `file:` URL への変換、`browserselector://` の接頭辞の除去だけです（`bs-core/src/url.rs`）。ルールの照合だけは、デコードした URL にも行います。
 - **利用回数の記録**: 起動に成功したあと `browsers.json` を読み直し、`UseCount` と `LastUsed` だけを更新します（`record_use`）。ピッカー表示中に保存した変更は消えません。
+- **設定の取り込み**: 通常の読み込みは、壊れた値や不足を既定値で補います。取り込みは起動するプログラムを決めるため、`bs-core/src/bundle.rs` は、読み込んだ値を書き戻して元の JSON と一致する場合だけ受け付けます。検証がすべて通り、ユーザーが確認画面で同意してから、5 ファイルのバックアップ、書き込み、失敗時の復元を行います。
 - **直接起動（`Direct`）の場合**: ウィンドウを作らず、イベントループも回さずに終了します（`app.rs` の `done`）。
 
 ## 4. ウィンドウの寿命とメモリ設計
@@ -119,7 +120,7 @@ main
 
 - **E2E の安全策**: 起動するプロセスは Drop ガードで必ず kill し、環境変数（`BS_INSTANCE_NAME`、`BS_REG_NAME`、`BS_UPDATE_API`）で名前や接続先を差し替えるので、実際の常駐インスタンスや本物のレジストリ、GitHub には触れません。Win32 の状態に依存するため、画面のあるデスクトップで直列に（`--test-threads=1`）実行します。
 - **テストしにくいもの**: 実際のマウス / キーボード、トレイの実クリック、マルチモニタ、実画面での Mica の見た目などです。これらは手動確認リストとして PLAN.md の「現状まとめ」にあります。
-- **CI**: `.github/workflows/ci.yml` が fmt、clippy（`-D warnings`）、`cargo test --workspace`、E2E、更新テストを回します。
+- **CI**: `.github/workflows/ci.yml` が `cargo deny check`（脆弱性、ライセンス、取得元。設定は `deny.toml`）、fmt、clippy（`-D warnings`）、`cargo test --workspace`、E2E、更新テストを回します。ライセンスの許可一覧は、`about.toml` とそろえます。GitHub Actions はコミット SHA で固定し、Dependabot が Cargo と Actions の更新を週 1 回まとめて提案します。
 
 ## 9. 読む順番の提案
 

@@ -15,6 +15,7 @@ URL を開くブラウザを、そのつど選べる Windows 用ツールです�
 - **既定のブラウザ候補として登録**: 管理者権限なし（HKCU のみ）で登録でき、Windows の「既定のアプリ」から選べます。
 - **自動更新**: GitHub Releases を確認し、SHA256 を検証してその場で置き換えます。
 - **多言語**: 日本語 / 英語 / 中国語（簡体字）。
+- **設定のエクスポート / インポート**: 設定を 1 つのファイルにまとめて移行できます。取り込む前に、起動するプログラムと引数を確認できます。
 - **WPF 版の設定を引き継ぎ**: 初回起動時に WPF 版の設定をコピーして取り込みます（元ファイルは変更しません）。
 
 ## スクリーンショット
@@ -94,7 +95,7 @@ cargo test --release -p bs-app --test e2e -- --test-threads=1       # E2E（実 
 cargo test --release -p bs-app --test update -- --test-threads=1    # 更新（偽サーバーを使うE2E）
 ```
 
-E2E は画面のあるデスクトップで実行してください。テストは一時フォルダの設定を使い、実際のブラウザの起動や本物のレジストリ登録は行いません（登録系は使い捨ての名前を使い、終了時に必ず削除します）。実行中はウィンドウが一時的に表示されます。CI と同じ確認は `cargo fmt --all --check` と `cargo clippy --workspace --all-targets -- -D warnings` です。
+E2E は画面のあるデスクトップで実行してください。テストは一時フォルダの設定を使い、実際のブラウザの起動や本物のレジストリ登録は行いません（登録系は使い捨ての名前を使い、終了時に必ず削除します）。実行中はウィンドウが一時的に表示されます。CI と同じ確認は `cargo deny check`（`cargo install cargo-deny --locked`）、`cargo fmt --all --check` と `cargo clippy --workspace --all-targets -- -D warnings` です。
 
 ## プロジェクト構成
 
