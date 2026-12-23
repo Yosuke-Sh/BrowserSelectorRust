@@ -631,6 +631,119 @@ fn esc_closes_an_open_dialog_but_not_the_settings_window() {
     assert_eq!(p.wait_exit(10), 0);
 }
 
+// ---------------------------------------------------------------- export / import
+
+/// The settings window, with the two footer buttons (left of Save and Cancel).
+fn transfer_window(sb: &Sandbox) -> (Proc, Win) {
+    let mut p = sb.spawn(&["--settings"]);
+    let w = p.wait_main_window();
+    sleep_ms(800);
+    (p, w)
+}
+
+fn click_footer(w: &Win, x: f64) {
+    let (cw, ch) = w.client_size();
+    let scale = cw as f64 / 820.0;
+    w.click((x * scale) as i32, ch - (28.0 * scale) as i32);
+}
+const EXPORT_X: f64 = 67.0;
+const IMPORT_X: f64 = 185.0;
+
+#[test]
+fn export_writes_the_saved_settings_to_the_chosen_file() {
+    let _g = serial();
+    let sb = Sandbox::new(|_| {});
+    let before = sb.snapshot();
+    let (mut p, w) = transfer_window(&sb);
+    click_footer(&w, EXPORT_X);
+    let target = sb.root.join("exported.json");
+    choose_file(&mut p, &target);
+    let text = wait_for("export file", 10, || std::fs::read(&target).ok());
+    let bundle = bs_core::bundle::Bundle::parse(&text).unwrap();
+    assert_eq!(bundle.browsers.len(), 2);
+    sleep_ms(500);
+    assert_eq!(sb.snapshot(), before, "exporting changes nothing");
+    w.post(WM_CLOSE, 0, 0);
+    assert_eq!(p.wait_exit(10), 0);
+}
+
+#[test]
+fn import_asks_first_and_a_later_save_keeps_the_imported_settings() {
+    let _g = serial();
+    let sb = Sandbox::new(|_| {});
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bs-core/tests/fixtures/export_v1.json")
+        .canonicalize()
+        .unwrap();
+    // The dialog does not take the `\\?\` form.
+    let file = std::path::PathBuf::from(file.to_string_lossy().trim_start_matches(r"\\?\"));
+    let broken = sb.root.join("broken.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &broken,
+        text.replace("\"Priority\": 50", "\"Priority\": 500"),
+    )
+    .unwrap();
+    let before = sb.snapshot();
+    let (mut p, w) = transfer_window(&sb);
+
+    click_footer(&w, IMPORT_X);
+    choose_file(&mut p, &broken);
+    wait_for("refusal", 10, || {
+        sb.log_text()
+            .contains("settings import refused")
+            .then_some(())
+    });
+    sleep_ms(500);
+    assert_eq!(sb.snapshot(), before);
+
+    // Esc on the confirmation changes nothing.
+    click_footer(&w, IMPORT_X);
+    choose_file(&mut p, &file);
+    sleep_ms(800);
+    w.esc();
+    sleep_ms(800);
+    assert_eq!(sb.snapshot(), before, "cancelled");
+    assert!(p.running());
+
+    // By keyboard: Tab to "Import", Space.
+    click_footer(&w, IMPORT_X);
+    choose_file(&mut p, &file);
+    sleep_ms(800);
+    w.key(0x09, Some('\t'));
+    sleep_ms(300);
+    w.key(0x20, Some(' '));
+    wait_for("import", 10, || {
+        sb.log_text().contains("settings imported").then_some(())
+    });
+    sleep_ms(800);
+    let imported = sb.snapshot();
+    assert_ne!(imported, before);
+    let app: serde_json::Value = serde_json::from_slice(&sb.file("appsettings.json")).unwrap();
+    assert_eq!(app["DefaultDelay"], 5);
+    assert_eq!(
+        app["RegisterProtocol"], false,
+        "this machine's value is kept"
+    );
+    for (name, old) in ["appsettings.json", "browsers.json"].iter().zip(&before) {
+        let backup = sb.dir().join("backup-before-import").join(name);
+        assert_eq!(&std::fs::read(backup).unwrap(), old);
+    }
+
+    // Save (the left one of the two buttons in the bottom-right corner).
+    click_footer(&w, 820.0 - 185.0);
+    wait_for("save", 10, || {
+        sb.log_text().contains("settings saved").then_some(())
+    });
+    let browsers: serde_json::Value = serde_json::from_slice(&sb.file("browsers.json")).unwrap();
+    assert_eq!(browsers[0]["Name"], "Imported One");
+    assert_eq!(browsers.as_array().unwrap().len(), 2);
+    let app: serde_json::Value = serde_json::from_slice(&sb.file("appsettings.json")).unwrap();
+    assert_eq!(app["DefaultDelay"], 5);
+    assert_eq!(app["Language"], "ja-JP");
+    drop(p);
+}
+
 // ---------------------------------------------------------------- system integration
 
 #[test]

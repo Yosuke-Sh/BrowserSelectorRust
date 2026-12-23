@@ -10,6 +10,7 @@ import { UpdateTab } from "tabs/update_tab.slint";
 import { BrowserEditDialog, BrowserDialog } from "dialogs/browser_edit.slint";
 import { RuleEditDialog, RuleDialog } from "dialogs/rule_edit.slint";
 import { IconSelectDialog, IconDialog } from "dialogs/icon_select.slint";
+import { ImportConfirmDialog, ImportDialog } from "dialogs/import_confirm.slint";
 
 // Rust needs these to fill the forms and to hook the callbacks.
 export { Tr }
@@ -23,16 +24,19 @@ export { UpdateData } from "tabs/update_tab.slint";
 export { BrowserDialog } from "dialogs/browser_edit.slint";
 export { RuleDialog } from "dialogs/rule_edit.slint";
 export { IconDialog } from "dialogs/icon_select.slint";
+export { ImportDialog, ImportRow } from "dialogs/import_confirm.slint";
 
 export component SettingsWindow inherits Window {
     in property <bool> dark;
     in property <bool> keep-on-top;     // opened on top of the (always-on-top) picker
     in property <string> error;         // save error shown in the footer
     in property <string> notice;        // non-error note in the footer (restart required)
-    property <bool> overlay-open: BrowserDialog.open || RuleDialog.open || IconDialog.open;
+    property <bool> overlay-open: BrowserDialog.open || RuleDialog.open || IconDialog.open || ImportDialog.open;
 
     callback save();
     callback cancel();
+    callback export-settings();
+    callback import-settings();
 
     title: Tr.t("SettingsWindow.Title");
     icon: @image-url("../../../assets/icons/app-48.png");
@@ -58,7 +62,13 @@ export component SettingsWindow inherits Window {
             if e.text == Key.Escape && root.overlay-open {
                 if BrowserDialog.open { BrowserDialog.cancel(); }
                 else if RuleDialog.open { RuleDialog.cancel(); }
-                else { IconDialog.cancel(); }
+                else if IconDialog.open { IconDialog.cancel(); }
+                else { ImportDialog.cancel(); }
+                return accept;
+            }
+            // The import list scrolls by keyboard too.
+            if ImportDialog.open && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                ImportDialog.step(e.text == Key.UpArrow);
                 return accept;
             }
             reject
@@ -80,6 +90,8 @@ export component SettingsWindow inherits Window {
 
         HorizontalLayout {
             spacing: 8px;
+            Button { text: Tr.t("Settings.Transfer.Export"); min-width: 110px; horizontal-stretch: 0; clicked => { root.export-settings(); } }
+            Button { text: Tr.t("Settings.Transfer.Import"); min-width: 110px; horizontal-stretch: 0; clicked => { root.import-settings(); } }
             ErrorText { text: root.error != "" ? root.error : root.notice; color: root.error != "" ? #d13438 : Palette.foreground; vertical-alignment: center; horizontal-stretch: 1; }
             Button { text: Tr.t("Common.Save"); primary: true; min-width: 110px; horizontal-stretch: 0; clicked => { root.save(); } }
             Button { text: Tr.t("Common.Cancel"); min-width: 110px; horizontal-stretch: 0; clicked => { root.cancel(); } }
@@ -91,4 +103,20 @@ export component SettingsWindow inherits Window {
     if BrowserDialog.open: BrowserEditDialog { width: root.width; height: root.height; }
     if RuleDialog.open: RuleEditDialog { width: root.width; height: root.height; }
     if IconDialog.open: IconSelectDialog { width: root.width; height: root.height; }
+    // Its own scope: the arrow and Esc keys also work while a button of the dialog has the focus.
+    if ImportDialog.open: FocusScope {
+        width: root.width;
+        height: root.height;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.text == Key.Escape { ImportDialog.cancel(); return accept; }
+            if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                ImportDialog.step(e.text == Key.UpArrow);
+                return accept;
+            }
+            reject
+        }
+        ImportConfirmDialog { width: root.width; height: root.height; }
+    }
 }

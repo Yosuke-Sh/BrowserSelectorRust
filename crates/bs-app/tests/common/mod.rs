@@ -25,11 +25,12 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GCLP_HICON, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW,
-    GetClientRect, GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW,
-    GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL, IsWindowVisible,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR, WM_GETICON, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    EnumChildWindows, EnumWindows, GCLP_HICON, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW,
+    GetClassNameW, GetClientRect, GetForegroundWindow, GetLayeredWindowAttributes,
+    GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL,
+    IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR,
+    WM_COMMAND, WM_GETICON, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_SETTEXT,
 };
 use windows::core::{BOOL, Owned, PWSTR};
 
@@ -542,6 +543,50 @@ impl Win {
         self.post(WM_LBUTTONDOWN, 1, lp);
         self.post(WM_LBUTTONUP, 0, lp);
     }
+}
+
+/// Types `path` into the process's native open / save dialog and confirms it.
+pub fn choose_file(p: &mut Proc, path: &Path) {
+    let pid = p.pid();
+    let dialog = wait_for("file dialog", 15, || {
+        windows_of(pid)
+            .into_iter()
+            .find(|w| w.visible && w.is_dialog())
+    });
+    // The name box is filled once the dialog has finished loading.
+    sleep_ms(1500);
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        // SAFETY: `l` is the `&mut Vec` passed to EnumChildWindows below, alive for the call.
+        unsafe {
+            if text_of(|b| GetClassNameW(h, b)) == "Edit" && IsWindowVisible(h).as_bool() {
+                (*(l.0 as *mut Vec<isize>)).push(h.0 as isize);
+            }
+        }
+        true.into()
+    }
+    let mut edits: Vec<isize> = Vec::new();
+    // SAFETY: the callback only runs during this call.
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(dialog.h()),
+            Some(each),
+            LPARAM(&mut edits as *mut _ as isize),
+        );
+    }
+    let name: Vec<u16> = path.to_string_lossy().encode_utf16().chain([0]).collect();
+    // The first visible edit box is the file name (the others appear only while renaming).
+    let edit = HWND(*edits.first().expect("file name box") as *mut c_void);
+    // SAFETY: WM_SETTEXT is marshalled across processes; `name` outlives the call.
+    unsafe {
+        SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(name.as_ptr() as isize)));
+    }
+    dialog.post(WM_COMMAND, 1, 0); // IDOK
+    wait_for("file dialog to close", 15, || {
+        windows_of(pid)
+            .iter()
+            .all(|w| !(w.visible && w.is_dialog()))
+            .then_some(())
+    });
 }
 
 fn text_of(f: impl Fn(&mut [u16]) -> i32) -> String {

@@ -56,8 +56,8 @@ impl SettingsFile for Vec<UrlRule> {
     const FILE: &'static str = "urlrules.json";
 }
 
-/// Files copied by [`import_legacy`].
-const ALL_FILES: [&str; 5] = [
+/// Files copied by [`import_legacy`] and replaced by [`crate::bundle::apply`].
+pub(crate) const ALL_FILES: [&str; 5] = [
     AppSettings::FILE,
     VisualSettings::FILE,
     LogSettings::FILE,
@@ -105,7 +105,7 @@ impl SettingsStore {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }

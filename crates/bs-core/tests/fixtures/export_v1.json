@@ -1,0 +1,146 @@
+{
+  "Format": "BrowserSelectorRust.Settings",
+  "Version": 1,
+  "AppSettings": {
+    "EnableLogging": true,
+    "ThemeMode": 2,
+    "LogLevel": "Information",
+    "CheckForUpdates": false,
+    "UpdateCheckInterval": 24,
+    "Language": "ja-JP",
+    "CustomProtocol": "browserselector",
+    "RegisterProtocol": true,
+    "StartWithWindows": false,
+    "CloseAfterUrlRuleMatch": true,
+    "EnableGlassEffect": true,
+    "DefaultDelay": 5,
+    "AlwaysResidentInTray": false,
+    "BackdropMode": 0,
+    "WindowOpacity": 1.0,
+    "WindowCornerRadius": 8.0,
+    "ShowTitleBar": true,
+    "AlwaysOnTop": true,
+    "LastUpdateCheckUtc": null,
+    "SkippedUpdateVersion": "",
+    "IncludePrereleases": false,
+    "UpdatePendingOnNextLaunch": false
+  },
+  "Browsers": [
+    {
+      "Id": "10000000-0000-0000-0000-000000000001",
+      "Type": 0,
+      "Name": "Imported One",
+      "ExecutablePath": "C:\\bs-import\\one.exe",
+      "IconPath": "",
+      "IconIndex": 0,
+      "Arguments": "--profile-directory=\"Profile 1\"",
+      "IsDefault": true,
+      "IsEnabled": true,
+      "DisplayOrder": 1,
+      "LastUsed": "0001-01-01T00:00:00",
+      "UseCount": 1,
+      "Hotkey": ""
+    },
+    {
+      "Id": "10000000-0000-0000-0000-000000000002",
+      "Type": 0,
+      "Name": "Imported Two",
+      "ExecutablePath": "C:\\bs-import\\two.exe",
+      "IconPath": "C:\\bs-import\\icons.dll",
+      "IconIndex": 0,
+      "Arguments": "",
+      "IsDefault": false,
+      "IsEnabled": true,
+      "DisplayOrder": 2,
+      "LastUsed": "0001-01-01T00:00:00",
+      "UseCount": 2,
+      "Hotkey": ""
+    }
+  ],
+  "UrlRules": [
+    {
+      "Id": "20000000-0000-0000-0000-000000000001",
+      "Pattern": "*.example.com",
+      "BrowserName": "Imported Two",
+      "Priority": 50,
+      "IsEnabled": true,
+      "Description": "",
+      "CreatedAt": "2026-01-01T00:00:00Z",
+      "UpdatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "VisualSettings": {
+    "BackgroundColor": {
+      "A": 255,
+      "R": 255,
+      "G": 255,
+      "B": 255
+    },
+    "UseBackgroundGradient": false,
+    "GradientStartColor": {
+      "A": 0,
+      "R": 255,
+      "G": 255,
+      "B": 255
+    },
+    "GradientEndColor": {
+      "A": 0,
+      "R": 255,
+      "G": 255,
+      "B": 255
+    },
+    "GradientDirection": 0,
+    "IconScale": 1.0,
+    "ShowFocusIndicator": true,
+    "FocusColor": {
+      "A": 255,
+      "R": 0,
+      "G": 0,
+      "B": 255
+    },
+    "FocusThickness": 2.0,
+    "FocusWidth": 100.0,
+    "InitialWindowWidth": 640.0,
+    "InitialWindowHeight": 480.0,
+    "ShowLogo": false,
+    "ShowUrlInput": true,
+    "BrowserButtonWidth": 120.0,
+    "BrowserButtonHeight": 90.0,
+    "BrowserButtonBackgroundColor": {
+      "A": 0,
+      "R": 255,
+      "G": 255,
+      "B": 255
+    },
+    "BrowserButtonForegroundColor": {
+      "A": 255,
+      "R": 0,
+      "G": 0,
+      "B": 0
+    },
+    "BrowserButtonOpacity": 1.0,
+    "BrowserButtonCornerRadius": 8.0,
+    "TileElevationStyle": 1,
+    "ShowBrowserName": true,
+    "BrowserIconSize": 32.0,
+    "MessageTextColor": {
+      "A": 255,
+      "R": 0,
+      "G": 0,
+      "B": 0
+    }
+  },
+  "LogSettings": {
+    "EnableLogging": true,
+    "LogLevel": 2,
+    "LogOutputFolder": "",
+    "MaxLogFileSize": 10,
+    "LogRetentionDays": 30,
+    "EnableConsoleLogging": false,
+    "EnableFileLogging": true,
+    "LogFilePrefix": "BrowserSelector",
+    "LogFileSuffix": "log",
+    "TimestampFormat": "yyyy-MM-dd HH:mm:ss.fff",
+    "LogMessageTemplate": "[{Timestamp}] [{Level}] {Message}"
+  }
+}

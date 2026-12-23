@@ -1,0 +1,76 @@
+import { Palette, Button, ScrollView } from "std-widgets.slint";
+import { Modal } from "../components/form.slint";
+import { Tr } from "../tr.slint";
+
+export struct ImportRow {
+    label: string,
+    value: string,
+}
+
+export global ImportDialog {
+    in-out property <bool> open;
+    in property <string> source;        // the chosen file
+    in property <[ImportRow]> rows;     // what the imported settings will start
+    in property <string> summary;
+    in-out property <length> scroll;    // <= 0; the arrow keys change it
+
+    callback accept();
+    callback cancel();
+
+    public function step(up: bool) { self.scroll = min(0px, self.scroll + (up ? 60px : -60px)); }
+}
+
+// The trust boundary of an import: every program, argument and icon path, wrapped, never elided.
+export component ImportConfirmDialog inherits Modal {
+    title: Tr.t("Dialog.Import.Title");
+    card-width: 640px;
+
+    Text {
+        text: Tr.t("Dialog.Import.Warning");
+        wrap: word-wrap;
+        color: Palette.foreground;
+    }
+    Text {
+        text: ImportDialog.source;
+        font-size: 12px;
+        wrap: char-wrap;
+        color: Palette.foreground.with-alpha(0.6);
+    }
+    list := ScrollView {
+        height: max(120px, min(320px, root.height - 300px));
+        content-height: max(self.visible-height, rows.preferred-height);
+        content-y <=> ImportDialog.scroll;
+        // The arrow keys do not know where the list ends.
+        changed content-y => { self.content-y = max(self.content-y, self.visible-height - self.content-height); }
+        rows := VerticalLayout {
+            width: list.visible-width;
+            alignment: start;
+            spacing: 4px;
+            for row in ImportDialog.rows: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: row.label;
+                    width: 90px;
+                    color: Palette.foreground.with-alpha(0.6);
+                }
+                Text {
+                    text: row.value;
+                    wrap: char-wrap;
+                    horizontal-stretch: 1;
+                    color: Palette.foreground;
+                }
+            }
+        }
+    }
+    Text {
+        text: ImportDialog.summary;
+        wrap: word-wrap;
+        color: Palette.foreground;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        Button { text: Tr.t("Dialog.Import.Apply"); clicked => { ImportDialog.accept(); } }
+        Button { text: Tr.t("Common.Cancel"); primary: true; clicked => { ImportDialog.cancel(); } }
+    }
+}
