@@ -3,7 +3,8 @@
 //! replacement live in `bs-app`.
 //!
 //! Release layout (see `.github/workflows/release.yml`), for tag `vX.Y.Z`:
-//! - `browser-selector-X.Y.Z-x64.zip`: `browser-selector.exe` (what the updater installs)
+//! - `browser-selector-X.Y.Z-x64.zip`: `browser-selector.exe` (what the updater installs; the
+//!   licence files beside it are ignored)
 //! - `BrowserSelectorRust-Setup-X.Y.Z.exe`: installer (fallback when the exe is not writable)
 //! - `SHA256SUMS.txt`: `<hex>  <file name>` lines for the files above
 

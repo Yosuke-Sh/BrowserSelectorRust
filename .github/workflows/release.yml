@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag vX.Y.Z (or vX.Y.Z-beta.1: marked as a prerelease) to publish a release.
 # Asset layout (what the in-app updater expects, see crates/bs-core/src/update.rs):
-#   browser-selector-X.Y.Z-x64.zip         browser-selector.exe
+#   browser-selector-X.Y.Z-x64.zip         browser-selector.exe, LICENSE, THIRD-PARTY-LICENSES.txt
 #   BrowserSelectorRust-Setup-X.Y.Z.exe    Inno Setup installer (per-user)
 #   SHA256SUMS.txt                         "<hex>  <file name>" per asset
 
@@ -39,6 +39,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+
+      # For THIRD-PARTY-LICENSES.txt. Pinned: about.toml works around a bug of this version.
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
 
       - name: Install Inno Setup
         shell: pwsh

@@ -43,6 +43,11 @@ fn fixture() -> &'static Fixture {
             let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut zip));
             let opts = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
+            // Like the real zip: files beside the exe, which the updater must leave alone.
+            for extra in ["LICENSE", "THIRD-PARTY-LICENSES.txt"] {
+                w.start_file(extra, opts).unwrap();
+                w.write_all(b"licence text").unwrap();
+            }
             w.start_file(bs_core::update::EXE_NAME, opts).unwrap();
             w.write_all(&exe).unwrap();
             w.finish().unwrap();

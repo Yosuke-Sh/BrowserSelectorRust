@@ -9,7 +9,7 @@ $version = (Select-String -Path "$root\crates\bs-app\Cargo.toml" -Pattern '^vers
 & "$PSScriptRoot\build-installer.ps1" -SkipBuild:$SkipBuild
 $dist = "$root\dist"
 $zip = "$dist\browser-selector-$version-x64.zip"
-Compress-Archive -Path "$root\target\release\browser-selector.exe" -DestinationPath $zip -Force
+Compress-Archive -Path "$root\target\release\browser-selector.exe", "$root\LICENSE", "$dist\THIRD-PARTY-LICENSES.txt" -DestinationPath $zip -Force
 
 # "<hex>  <file name>", same format as the WPF release (the updater parses it).
 $assets = @("browser-selector-$version-x64.zip", "BrowserSelectorRust-Setup-$version.exe")
