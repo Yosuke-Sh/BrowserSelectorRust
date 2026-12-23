@@ -24,7 +24,9 @@ slint = { version = "1.19.1", default-features = false, features = [
     "raw-window-handle-06",
     "system-tray",
 ] }
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# 3.6 switches its `rustls` feature from ring to aws-lc-rs (a C build and a larger exe): moving
+# past 3.5 needs that decision.
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 self-replace = "1.5.1"
 
