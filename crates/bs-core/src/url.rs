@@ -180,9 +180,18 @@ fn file_url(path: &str) -> Option<String> {
 }
 
 /// What follows `<protocol>://` if `url` uses our custom protocol (C# `ExtractUrlFromProtocol`).
-pub fn strip_protocol<'a>(url: &'a str, protocol: &str) -> Option<&'a str> {
+/// Browsers read the inner `https:` as a host with an empty port and drop its colon, so
+/// `https//` is repaired.
+pub fn strip_protocol(url: &str, protocol: &str) -> Option<String> {
     let (scheme, rest) = url.trim().split_once("://")?;
-    scheme.eq_ignore_ascii_case(protocol).then(|| rest.trim())
+    if !scheme.eq_ignore_ascii_case(protocol) {
+        return None;
+    }
+    let rest = rest.trim();
+    Some(match rest.split_once("//") {
+        Some((s @ ("http" | "https"), tail)) => format!("{s}://{tail}"),
+        _ => rest.into(),
+    })
 }
 
 /// A local file or network share, as a path or a `file:` URL.
@@ -317,11 +326,14 @@ mod tests {
     #[test]
     fn custom_protocol() {
         let strip = |u| strip_protocol(u, "browserselector");
-        assert_eq!(
-            strip("BrowserSelector://https://a.com/"),
-            Some("https://a.com/")
-        );
-        assert_eq!(strip("browserselector://a.com"), Some("a.com"));
+        for (url, inner) in [
+            ("BrowserSelector://https://a.com/", "https://a.com/"),
+            ("browserselector://https//a.com//b", "https://a.com//b"),
+            ("browserselector://http//a.com", "http://a.com"),
+            ("browserselector://a.com//b", "a.com//b"),
+        ] {
+            assert_eq!(strip(url).as_deref(), Some(inner));
+        }
         assert_eq!(strip("https://a.com/?u=browserselector://x"), None);
         assert!(is_local(r"C:\a") && is_local("FILE:///C:/a") && is_local(r"\\host\x"));
         assert!(!is_local("https://a.com") && !is_local("a.com"));

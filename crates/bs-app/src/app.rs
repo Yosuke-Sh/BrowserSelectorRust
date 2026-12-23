@@ -393,11 +393,11 @@ impl App {
             .and_then(|u| url::strip_protocol(u, &loaded.app.custom_protocol));
         if let Some(inner) = inner {
             // Any web page can trigger the protocol, so it must not reach local files.
-            opts.url = if url::is_local(inner) {
+            opts.url = if url::is_local(&inner) {
                 log::warn!("ignored a local file sent through the custom protocol");
                 None
             } else {
-                Some(inner.to_owned())
+                Some(inner)
             };
         }
         let startup = decide(&opts, &loaded.app, &loaded.rules, &loaded.browsers);
