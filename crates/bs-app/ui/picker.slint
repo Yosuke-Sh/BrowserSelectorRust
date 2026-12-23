@@ -55,6 +55,8 @@ export component Picker inherits Window {
     always-on-top: root.on-top;
     preferred-width: root.initial-width;
     preferred-height: root.initial-height;
+    in property <string> ui-font;             // "" = system font
+    default-font-family: root.ui-font;
     title: "BrowserSelector";
     icon: @image-url("../../../assets/icons/app-48.png");
 

@@ -8,6 +8,10 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    ignore:
+      # 3.6 moves from ring to aws-lc-rs: see crates/bs-app/Cargo.toml.
+      - dependency-name: ureq
+        versions: [">=3.6"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

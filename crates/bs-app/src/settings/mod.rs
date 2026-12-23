@@ -90,6 +90,7 @@ pub fn open(
     let ui = SettingsWindow::new()?;
     let dark = picker::is_dark(state.app.theme_mode);
     ui.set_dark(dark);
+    ui.set_ui_font(picker::ui_font(&state.app.language).into());
     ui.set_keep_on_top(keep_on_top);
 
     // Localization: the Slint side calls `Tr.t(key)`; the I18n lives in the closure.

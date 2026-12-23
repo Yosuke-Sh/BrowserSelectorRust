@@ -38,6 +38,8 @@ export component SettingsWindow inherits Window {
     callback export-settings();
     callback import-settings();
 
+    in property <string> ui-font;       // "" = system font
+    default-font-family: root.ui-font;
     title: Tr.t("SettingsWindow.Title");
     icon: @image-url("../../../assets/icons/app-48.png");
     always-on-top: root.keep-on-top;

@@ -100,7 +100,7 @@ fn section<T: DeserializeOwned + Serialize>(
 /// confirmation screen read as something else.
 fn is_hidden(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
 impl Bundle {
@@ -500,6 +500,9 @@ mod tests {
             }),
             ("bidi override", |v| {
                 v["Browsers"][0]["ExecutablePath"] = json!("C:\\\u{202e}exe.a")
+            }),
+            ("soft hyphen", |v| {
+                v["Browsers"][0]["Arguments"] = json!("a\u{ad}b")
             }),
             ("long args", |v| {
                 v["Browsers"][0]["Arguments"] = json!(" ".repeat(MAX_FIELD + 1))

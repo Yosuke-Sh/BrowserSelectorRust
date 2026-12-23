@@ -333,6 +333,16 @@ pub fn is_dark(mode: ThemeMode) -> bool {
     }
 }
 
+/// On a Japanese Windows the fallback for Han text is a Japanese font, which lacks many
+/// Simplified Chinese characters (they come out blank). "" is the system font.
+pub fn ui_font(language: &str) -> &'static str {
+    if language.starts_with("zh") {
+        "Microsoft YaHei UI"
+    } else {
+        ""
+    }
+}
+
 pub fn native_hwnd(window: &slint::Window) -> Option<isize> {
     match window.window_handle().window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
@@ -418,6 +428,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     ui.set_on_top(app_settings.always_on_top);
     ui.set_frameless(frameless); // before show(): the window is created with these decorations
     ui.global::<Theme>().set_dark(dark);
+    ui.set_ui_font(ui_font(&app_settings.language).into());
     ui.set_initial_width(width as f32);
     ui.set_initial_height(height as f32);
     ui.set_tile_width(tile_w as f32);
