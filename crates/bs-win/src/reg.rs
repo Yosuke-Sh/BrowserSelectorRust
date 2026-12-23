@@ -3,10 +3,11 @@
 use std::io;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
-    HKEY, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW,
-    RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+    HKEY, KEY_READ, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    RegSetKeyValueW,
 };
-use windows::core::HSTRING;
+use windows::core::{HSTRING, Owned, PWSTR};
 
 /// Reads a string value (`name` = "" is the key's default value). REG_EXPAND_SZ is expanded.
 pub(crate) fn read_string(root: HKEY, subkey: &str, name: &str) -> Option<String> {
@@ -39,6 +40,40 @@ pub(crate) fn read_string(root: HKEY, subkey: &str, name: &str) -> Option<String
         buf.pop();
     }
     Some(String::from_utf16_lossy(&buf))
+}
+
+/// Names of the direct child keys; empty if the key cannot be opened.
+pub(crate) fn subkeys(root: HKEY, subkey: &str) -> Vec<String> {
+    let mut key = HKEY::default();
+    // SAFETY: owned NUL-terminated path and a valid out-pointer.
+    let rc = unsafe { RegOpenKeyExW(root, &HSTRING::from(subkey), None, KEY_READ, &mut key) };
+    if rc != ERROR_SUCCESS {
+        return Vec::new();
+    }
+    // SAFETY: the open succeeded, so we own the handle; `Owned` closes it.
+    let key = unsafe { Owned::new(key) };
+    let mut names = Vec::new();
+    loop {
+        let mut buf = [0u16; 256]; // key names are at most 255 characters
+        let mut len = buf.len() as u32;
+        // SAFETY: `len` holds the size of `buf` on input and the name length on output.
+        let rc = unsafe {
+            RegEnumKeyExW(
+                *key,
+                names.len() as u32,
+                Some(PWSTR(buf.as_mut_ptr())),
+                &mut len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return names;
+        }
+        names.push(String::from_utf16_lossy(&buf[..len as usize]));
+    }
 }
 
 pub(crate) fn read_dword(root: HKEY, subkey: &str, name: &str) -> Option<u32> {
