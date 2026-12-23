@@ -593,3 +593,128 @@ fn an_overlong_url_is_reported_and_never_truncated() {
     assert_eq!(p.wait_exit(10), 1);
     assert!(sb.wait_records(0).is_empty());
 }
+
+// ---------------------------------------------------------------- links opened at the same time
+
+/// Starts one `--silent` process per URL (all at once unless `sequential`), then checks that
+/// every one succeeded and every URL was opened exactly once.
+fn open_links(sb: &Sandbox, tag: &str, n: usize, sequential: bool) {
+    sb.clear_records();
+    let urls: Vec<String> = (0..n)
+        .map(|i| format!("https://a.test/{tag}/{i}"))
+        .collect();
+    let mut procs = Vec::new();
+    for url in &urls {
+        let mut p = sb.spawn(&["--silent", url]);
+        if sequential {
+            assert_eq!(p.wait_exit(30), 0, "{url}");
+        }
+        procs.push(p);
+    }
+    for p in &mut procs {
+        assert_eq!(p.wait_exit(30), 0, "{tag}");
+    }
+    assert_opened_once(sb, urls);
+}
+
+fn assert_opened_once(sb: &Sandbox, mut urls: Vec<String>) {
+    let mut got = sb.wait_records(urls.len());
+    if got.len() != urls.len() {
+        let records: Vec<_> = std::fs::read_dir(sb.root.join("records"))
+            .map(|d| d.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        eprintln!("records: {records:?}\n{}", sb.log_text());
+    }
+    got.sort();
+    urls.sort();
+    assert_eq!(got, urls);
+}
+
+#[test]
+fn links_opened_at_once_without_a_resident_all_arrive() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    open_links(&sb, "sequential", 4, true);
+    for round in 0..8 {
+        open_links(&sb, &format!("round{round}"), 4, false);
+    }
+    open_links(&sb, "burst", 16, false);
+}
+
+#[test]
+fn links_forwarded_at_once_to_a_resident_all_arrive() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let mut resident = sb.spawn(&["--tray"]);
+    sleep_ms(1500);
+    for round in 0..4 {
+        open_links(&sb, &format!("resident{round}"), 8, false);
+    }
+    assert!(resident.running());
+}
+
+#[test]
+fn a_link_forwarded_while_the_picker_closes_is_not_lost() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    for round in 0..16u64 {
+        sb.clear_records();
+        let mut first = sb.spawn(&["https://a.test/first"]);
+        let picker = first.wait_main_window();
+        sleep_ms(300);
+        let url = format!("https://a.test/closing{round}");
+        // Odd rounds open a second picker, which must survive the close of the first one.
+        let silent = round % 2 == 0;
+        let args: &[&str] = if silent { &["--silent", &url] } else { &[&url] };
+        let mut second = sb.spawn(args);
+        sleep_ms(round / 2 * 12); // sweep the moment Esc arrives across the forwarding
+        picker.esc();
+        if !silent {
+            // The second picker may belong to the first process, the second one (if it
+            // became the primary) or a third one (a link that arrived too late).
+            wait_for("second picker", 20, || {
+                for w in windows_of_test_exe() {
+                    if w.hwnd != picker.hwnd {
+                        sleep_ms(300);
+                        w.enter();
+                        sleep_ms(700);
+                    }
+                }
+                (!sb.records().is_empty()).then_some(())
+            });
+        }
+        assert_eq!(first.wait_exit(20), 0);
+        assert_eq!(second.wait_exit(20), 0);
+        assert_opened_once(&sb, vec![url]);
+    }
+}
+
+#[test]
+fn links_racing_with_quit_are_not_lost() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    for round in 0..8 {
+        sb.clear_records();
+        let resident = (round % 2 == 0).then(|| {
+            let p = sb.spawn(&["--tray"]);
+            sleep_ms(1200);
+            p
+        });
+        let urls: Vec<String> = (0..4)
+            .map(|i| format!("https://a.test/quit{round}/{i}"))
+            .collect();
+        let mut procs: Vec<Proc> = urls[..2]
+            .iter()
+            .map(|u| sb.spawn(&["--silent", u]))
+            .collect();
+        procs.push(sb.spawn(&["--quit"]));
+        procs.extend(urls[2..].iter().map(|u| sb.spawn(&["--silent", u])));
+        for p in &mut procs {
+            assert_eq!(p.wait_exit(30), 0);
+        }
+        assert_opened_once(&sb, urls);
+        if let Some(mut r) = resident {
+            assert_eq!(r.wait_exit(15), 0);
+        }
+    }
+}

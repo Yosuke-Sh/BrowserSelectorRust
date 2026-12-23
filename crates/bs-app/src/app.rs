@@ -11,18 +11,29 @@ use bs_core::model::{AppSettings, Browser, LogSettings, UrlRule, VisualSettings}
 use bs_core::settings_store::SettingsStore;
 use bs_core::{rules, url};
 use bs_win::message_box;
-use bs_win::single_instance::{self, Instance};
+use bs_win::single_instance::{self, Instance, Primary};
 use slint::ComponentHandle;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const APP_NAME: &str = "BrowserSelector";
 const DEBUG_MEM_FLAG: &str = "--debug-mem";
+/// How long a second process keeps trying to hand its command line over.
+const SEND_LIMIT: Duration = Duration::from_secs(10);
+
+/// Command lines from later instances that have not been handled yet.
+static INBOX: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// Set once the event loop is told to quit: from then on messages stay in `INBOX`.
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// What to do after the command line and settings are known.
 #[derive(Debug, PartialEq, Eq)]
@@ -208,6 +219,8 @@ struct App {
     picker: RefCell<Option<Picker>>,
     settings: RefCell<Option<SettingsWindow>>,
     tray: RefCell<Option<Tray>>,
+    /// Counts pickers, so that a close request cannot hit the picker that replaced its target.
+    generation: Cell<u32>,
 }
 
 thread_local! {
@@ -221,9 +234,80 @@ fn with_app(f: impl FnOnce(&App)) {
     }
 }
 
+/// Ends the event loop; whatever is still in the inbox is handed to a new process.
+pub fn quit() {
+    QUITTING.store(true, Ordering::Release);
+    let _ = slint::quit_event_loop();
+}
+
+fn inbox() -> MutexGuard<'static, VecDeque<String>> {
+    INBOX.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs on the pipe thread: queue first, then wake the UI thread.
+fn on_message(message: String) {
+    inbox().push_back(message);
+    // Fails before the event loop exists; `run` drains the queue when it starts it.
+    let _ = slint::invoke_from_event_loop(handle_inbox);
+}
+
+fn handle_inbox() {
+    with_app(|app| {
+        while !QUITTING.load(Ordering::Acquire) {
+            // A separate statement: the lock must not be held while handling the message.
+            let next = inbox().pop_front();
+            let Some(message) = next else { break };
+            let opts = cli::parse(ipc::decode(&message));
+            if opts.quit {
+                quit();
+            } else {
+                app.launch(opts);
+            }
+        }
+    });
+}
+
+/// Gives up the instance slot, restarts after an applied update, and opens the links that
+/// arrived too late to be handled here, each in a new process.
+fn release(primary: Option<Primary>, instance: &str) {
+    drop(primary); // stops and joins the pipe thread: nothing is queued after this
+    let restarted = update_ui::restart_if_requested();
+    let late: Vec<Vec<String>> = inbox()
+        .drain(..)
+        .map(|m| ipc::decode(&m))
+        .filter(|args| {
+            let opts = cli::parse(args);
+            !opts.quit && opts.url.is_some()
+        })
+        .collect();
+    if late.is_empty() {
+        return;
+    }
+    // The updated exe must get the slot first, or it would not end up resident.
+    let start = Instant::now();
+    while restarted && !single_instance::is_taken(instance) && start.elapsed() < SEND_LIMIT {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for args in late {
+        let spawned = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).args(args).spawn());
+        if let Err(e) = spawned {
+            log::error!("could not reopen a late link: {e}");
+        }
+    }
+}
+
 /// Asks the UI thread to close (drop) the picker. Safe to call from the picker's own callbacks.
 pub fn request_close() {
-    let _ = slint::invoke_from_event_loop(|| with_app(App::close_picker));
+    let mut generation = 0;
+    with_app(|app| generation = app.generation.get());
+    let _ = slint::invoke_from_event_loop(move || {
+        with_app(|app| {
+            if app.generation.get() == generation {
+                app.close_picker();
+            }
+        });
+    });
 }
 
 /// Opens the settings window, or brings the open one to the front.
@@ -305,6 +389,7 @@ impl App {
             Startup::Picker { focus, delay } => {
                 // A picker that is already open is replaced: new URL, fresh countdown, on top.
                 self.close_picker_window();
+                self.generation.set(self.generation.get().wrapping_add(1));
                 let result = picker::open(picker::Config {
                     store: self.store(),
                     browsers: loaded.browsers,
@@ -400,7 +485,7 @@ impl App {
         bs_win::memory::trim();
         log_mem(self.debug_mem, "settings closed + trim");
         if !self.resident && self.picker.borrow().is_none() {
-            let _ = slint::quit_event_loop();
+            quit();
         }
     }
 
@@ -410,7 +495,7 @@ impl App {
         bs_win::memory::trim();
         log_mem(self.debug_mem, "picker closed + trim");
         if !self.resident && self.settings.borrow().is_none() {
-            let _ = slint::quit_event_loop();
+            quit();
         }
     }
 }
@@ -481,43 +566,40 @@ pub fn run() -> ExitCode {
 
     // Fast path: a second process hands its command line over and leaves, before anything
     // heavy (Slint, settings) is initialised. The handler only runs in the primary.
-    let on_message = |message: String| {
-        let _ = slint::invoke_from_event_loop(move || {
-            let opts = cli::parse(ipc::decode(&message));
-            if opts.quit {
-                let _ = slint::quit_event_loop();
-                return;
-            }
-            with_app(|app| {
-                app.launch(opts);
-            });
-        });
-    };
     // BS_INSTANCE_NAME lets the end-to-end tests run beside a real instance.
-    let instance = match std::env::var("BS_INSTANCE_NAME") {
-        Ok(name) if !name.is_empty() => single_instance::acquire_named(&name, on_message),
-        _ => single_instance::acquire(on_message),
-    };
-    let _primary = match instance {
-        Ok(Instance::Secondary(second)) => {
-            return match second.send(&ipc::encode(&args)) {
-                Ok(()) => ExitCode::SUCCESS,
+    let instance = std::env::var("BS_INSTANCE_NAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| single_instance::DEFAULT_NAME.to_owned());
+    let message = ipc::encode(&args);
+    let start = Instant::now();
+    let primary = loop {
+        match single_instance::acquire_named(&instance, on_message) {
+            Ok(Instance::Secondary(second)) => match second.send(&message) {
+                Ok(()) => return ExitCode::SUCCESS,
+                // Not received, so the primary was exiting: claim the slot, or try again.
+                Err(_) if start.elapsed() < SEND_LIMIT => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 Err(e) => {
                     message_box::error(
                         None,
                         APP_NAME,
                         &format!("Could not reach the running instance: {e}"),
                     );
-                    ExitCode::FAILURE
+                    return ExitCode::FAILURE;
                 }
-            };
+            },
+            Ok(Instance::Primary(p)) => break Some(p),
+            // Without the slot we still work, just not as a single instance.
+            Err(_) => break None,
         }
-        // `--quit` with nothing running: nothing to do.
-        Ok(Instance::Primary(_)) if opts.quit => return ExitCode::SUCCESS,
-        Ok(Instance::Primary(p)) => Some(p),
-        // Without the slot we still work, just not as a single instance.
-        Err(_) => None,
     };
+    // `--quit` with nothing running: nothing to do.
+    if opts.quit && primary.is_some() {
+        release(primary, &instance);
+        return ExitCode::SUCCESS;
+    }
 
     let appdata = appdata();
     let store = SettingsStore::new(appdata.join("BrowserSelectorRust"));
@@ -538,7 +620,7 @@ pub fn run() -> ExitCode {
         Ok(n) => log::info!("imported {n} settings files from the WPF version"),
         Err(e) => log::warn!("legacy import failed: {e}"),
     }
-    if _primary.is_none() {
+    if primary.is_none() {
         log::warn!("single instance slot unavailable; running unshared");
     }
     let app_settings = app_settings.unwrap_or_else(|e| {
@@ -554,8 +636,7 @@ pub fn run() -> ExitCode {
             rest => rest.to_vec(),
         };
         let ok = update_ui::run_now(store.dir(), restart);
-        drop(_primary);
-        update_ui::restart_if_requested();
+        release(primary, &instance);
         return if ok {
             ExitCode::SUCCESS
         } else {
@@ -572,6 +653,7 @@ pub fn run() -> ExitCode {
         picker: RefCell::new(None),
         settings: RefCell::new(None),
         tray: RefCell::new(None),
+        generation: Cell::new(0),
     });
     APP.with(|a| a.set(app.clone()).ok());
 
@@ -591,6 +673,8 @@ pub fn run() -> ExitCode {
     }
     if !done {
         update_ui::start(app.resident);
+        // Messages that arrived before the event loop existed.
+        let _ = slint::invoke_from_event_loop(handle_inbox);
         loop_result = slint::run_event_loop_until_quit();
     }
     // Remove the tray icon and the picker before the instance slot is released.
@@ -598,9 +682,7 @@ pub fn run() -> ExitCode {
     app.close_picker_window();
     app.settings.borrow_mut().take();
     log_mem(debug_mem, "before exit");
-    // An applied update: the instance slot goes first, then the new exe starts.
-    drop(_primary);
-    update_ui::restart_if_requested();
+    release(primary, &instance);
     match loop_result {
         Ok(()) if ok => ExitCode::SUCCESS,
         Ok(()) => ExitCode::FAILURE,

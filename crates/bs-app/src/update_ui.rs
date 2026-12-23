@@ -65,16 +65,21 @@ pub fn request_restart(args: Vec<OsString>) {
 
 /// Starts the new exe if an update replaced this one. Call after the single-instance slot
 /// is released (the new process must become the primary).
-pub fn restart_if_requested() {
+/// Returns true if a new process was started.
+pub fn restart_if_requested() -> bool {
     let args = RESTART.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(args) = args
         && let Ok(exe) = std::env::current_exe()
     {
         match std::process::Command::new(&exe).args(&args).spawn() {
-            Ok(_) => log::info!("restarted {} {args:?}", exe.display()),
+            Ok(_) => {
+                log::info!("restarted {} {args:?}", exe.display());
+                return true;
+            }
             Err(e) => log::error!("could not restart after the update: {e}"),
         }
     }
+    false
 }
 
 fn unix_now() -> i64 {
@@ -279,12 +284,12 @@ fn applied(update: Update, result: Result<Outcome, Failure>) {
         Ok(Outcome::Replaced) => {
             log::info!("updated to {}; restarting", update.version);
             request_restart(app::restart_args());
-            let _ = slint::quit_event_loop();
+            app::quit();
             return;
         }
         Ok(Outcome::InstallerStarted) => {
             log::info!("installer for {} started; exiting", update.version);
-            let _ = slint::quit_event_loop();
+            app::quit();
             return;
         }
         Ok(Outcome::ReleasePageOpened) => set_status(Status::PageOpened(update)),

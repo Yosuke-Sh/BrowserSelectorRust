@@ -19,6 +19,9 @@ use windows::Win32::Storage::Xps::PrintWindow;
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -28,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR, WM_GETICON, WM_KEYDOWN,
     WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, Owned, PWSTR};
 
 pub const VK_ESCAPE: u16 = 0x1B;
 pub const VK_RETURN: u16 = 0x0D;
@@ -87,7 +90,9 @@ fn recorder() {
     let tmp = dir.join(format!("{id}.tmp"));
     std::fs::write(&tmp, url).unwrap();
     let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    std::fs::rename(tmp, dir.join(format!("{nanos}-{id}.url"))).unwrap();
+    let done = dir.join(format!("{nanos}-{id}.url"));
+    // A virus scanner may hold the new file for a moment.
+    wait_for("record rename", 10, || std::fs::rename(&tmp, &done).ok());
 }
 
 // ---------------------------------------------------------------- sandbox
@@ -542,16 +547,42 @@ fn text_of(f: impl Fn(&mut [u16]) -> i32) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
+/// Pickers / settings windows of any process running the exe under test, so also of one that
+/// a test did not start itself. An installed instance has another path and is never matched.
+pub fn windows_of_test_exe() -> Vec<Win> {
+    let exe = env!("CARGO_BIN_EXE_browser-selector");
+    windows_where(|pid| image_of(pid).is_some_and(|p| p.eq_ignore_ascii_case(exe)))
+        .into_iter()
+        .filter(|w| w.visible && !w.title.is_empty() && !w.is_dialog())
+        .collect()
+}
+
+fn image_of(pid: u32) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: the handle is closed by `Owned`; `len` carries the buffer size in and out.
+    unsafe {
+        let h = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+        QueryFullProcessImageNameW(*h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+            .ok()?;
+    }
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
 /// Top-level windows of the process, topmost first (z-order).
 pub fn windows_of(pid: u32) -> Vec<Win> {
-    struct Ctx(u32, Vec<Win>);
+    windows_where(|owner| owner == pid)
+}
+
+fn windows_where(wanted: impl Fn(u32) -> bool) -> Vec<Win> {
+    struct Ctx<'a>(&'a dyn Fn(u32) -> bool, Vec<Win>);
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         // SAFETY: `l` is the `&mut Ctx` passed to EnumWindows below, alive for the call.
         unsafe {
             let ctx = &mut *(l.0 as *mut Ctx);
             let mut owner = 0u32;
             GetWindowThreadProcessId(h, Some(&mut owner));
-            if owner == ctx.0 {
+            if (ctx.0)(owner) {
                 ctx.1.push(Win {
                     hwnd: h.0 as isize,
                     class: text_of(|b| GetClassNameW(h, b)),
@@ -564,7 +595,7 @@ pub fn windows_of(pid: u32) -> Vec<Win> {
         }
         true.into()
     }
-    let mut ctx = Ctx(pid, Vec::new());
+    let mut ctx = Ctx(&wanted, Vec::new());
     // SAFETY: the callback only runs during this call.
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut ctx as *mut Ctx as isize));

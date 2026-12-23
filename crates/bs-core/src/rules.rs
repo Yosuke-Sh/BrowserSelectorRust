@@ -117,7 +117,10 @@ mod tests {
     fn matches_the_url_as_given_or_decoded_in_priority_order() {
         let url = "https://example.com/%E3%81%82?q=a%26b";
         let decoded = rule("*/あ?q=a&b", "Chrome", 10);
-        assert_eq!(pick(url, &[decoded.clone()]).as_deref(), Some("Chrome"));
+        assert_eq!(
+            pick(url, std::slice::from_ref(&decoded)).as_deref(),
+            Some("Chrome")
+        );
         let raw = rule("*%E3%81%82?q=a%26b", "Firefox", 90);
         assert_eq!(pick(url, &[decoded, raw]).as_deref(), Some("Firefox"));
     }
