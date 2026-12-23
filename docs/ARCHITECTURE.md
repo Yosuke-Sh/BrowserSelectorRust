@@ -25,7 +25,7 @@ Rust の学習用に、このアプリの作りを説明します。コードの
 主なファイルは次のとおりです。
 
 - `bs-core`: `model/`（`url_rule.rs` など）、`rules.rs`、`cli.rs`、`url.rs`、`settings_store.rs`、`settings_edit.rs`、`appearance.rs`、`layout.rs`、`i18n.rs`、`update.rs`
-- `bs-win`: `registry.rs`（ブラウザ検出）、`icon.rs`、`launch.rs`、`single_instance.rs`、`dwm.rs`、`memory.rs`、`browser_registration.rs`、`autostart.rs`、`protocol.rs`、`window.rs`、`message_box.rs`
+- `bs-win`: `registry.rs`（ブラウザ検出）、`icon.rs`、`launch.rs`、`single_instance.rs`、`dwm.rs`、`memory.rs`、`browser_registration.rs`、`autostart.rs`、`protocol.rs`、`window.rs`、`message_box.rs`、`uninstall.rs`
 - `bs-app`: `app.rs`（起動フローと状態）、`picker.rs`、`settings/`、`tray.rs`、`update.rs`（HTTP）、`update_ui.rs`（更新の状態機械）、`integration.rs`、`ui/*.slint`
 
 ## 3. 起動フロー
