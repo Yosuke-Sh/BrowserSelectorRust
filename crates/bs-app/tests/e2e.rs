@@ -749,3 +749,54 @@ fn a_launch_does_not_roll_back_browsers_edited_while_the_picker_was_open() {
     assert_eq!(after[0]["UseCount"], json!(used + 1));
     assert_eq!(after[1]["Name"], json!("Added"));
 }
+
+// ---------------------------------------------------------------- local files and protocol
+
+#[test]
+fn local_html_files_are_opened_as_file_urls() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    for (path, url) in [
+        (
+            r"C:\tmp\my page #1 100% 日本.html",
+            "file:///C:/tmp/my%20page%20%231%20100%25%20%E6%97%A5%E6%9C%AC.html",
+        ),
+        (r"\\server\share\a.htm", "file://server/share/a.htm"),
+    ] {
+        sb.clear_records();
+        assert_eq!(sb.spawn(&["--silent", path]).wait_exit(15), 0);
+        assert_eq!(sb.wait_records(1), [url]);
+
+        sb.clear_records();
+        let mut p = sb.spawn(&[path]);
+        let picker = p.wait_main_window();
+        sleep_ms(500);
+        picker.enter();
+        assert_eq!(p.wait_exit(15), 0);
+        assert_eq!(sb.wait_records(1), [url]);
+    }
+}
+
+#[test]
+fn the_custom_protocol_prefix_is_removed() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let url = "https://example.com/a?x=%26";
+    for arg in [
+        format!("browserselector://{url}"),
+        format!("BrowserSelector://{url}"),
+    ] {
+        sb.clear_records();
+        assert_eq!(sb.spawn(&["--silent", &arg]).wait_exit(15), 0);
+        assert_eq!(sb.wait_records(1), [url]);
+    }
+    // Web pages can trigger the protocol, so it must not reach local files.
+    sb.clear_records();
+    for local in [
+        r"browserselector://C:\a.html",
+        "browserselector://file:///C:/a.html",
+    ] {
+        assert_eq!(sb.spawn(&["--silent", local]).wait_exit(15), 0);
+    }
+    assert!(sb.wait_records(0).is_empty());
+}

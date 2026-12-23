@@ -385,8 +385,21 @@ impl App {
 
     /// One launch request: the first command line and every forwarded one take this path.
     /// Returns false if something failed (already reported to the user).
-    fn launch(&self, opts: Options) -> bool {
+    fn launch(&self, mut opts: Options) -> bool {
         let loaded = load_all(&self.store());
+        let inner = opts
+            .url
+            .as_deref()
+            .and_then(|u| url::strip_protocol(u, &loaded.app.custom_protocol));
+        if let Some(inner) = inner {
+            // Any web page can trigger the protocol, so it must not reach local files.
+            opts.url = if url::is_local(inner) {
+                log::warn!("ignored a local file sent through the custom protocol");
+                None
+            } else {
+                Some(inner.to_owned())
+            };
+        }
         let startup = decide(&opts, &loaded.app, &loaded.rules, &loaded.browsers);
         log::info!("startup decision: {startup:?}");
         match startup {
