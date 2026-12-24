@@ -747,9 +747,9 @@ Phase 0（スパイク）〜 Phase 9（配布）と Phase 4.5 / 6.5（手動テ�
 | 14 | 設定の入出力、CI と依存関係 | 1.0.0 | 完了（2026-12-24、レビュー済み） |
 | 15 | 手動確認、試用、公開 | 1.0.0 | 未着手 |
 
-**再開時の状態（2026-12-23）**
-- ブランチは `main`（0.9.2）→ `chore/graphify`（graphify の導入と本計画）→ `phase-11-data-loss-fixes` → `phase-12-release-readiness` → `phase-13-usability` → `phase-14-settings-io-ci` の順に積み重なっている。いずれも `main` へのマージと push はまだ行っていない。Phase 15 は、`phase-14-settings-io-ci` を push して `main` にマージするところから始める。
-- バージョンは 0.9.3（公開しない開発中の番号）。Phase 15 まで上げない。公開済みの最新版は 0.9.2。
+**再開時の状態（2026-12-24）**
+- Phase 11〜14 は PR #1 で `main` にマージ済み。CI で保存ダイアログの E2E が 2 回失敗し、テストの入力をキー入力のメッセージに変えて成功した（製品コードの変更なし）。
+- バージョンは `1.0.0-rc.1`（プレリリースとして公開する版）。次は RC での手動確認（Phase 15 の一覧）。
 
 **テスト実行時の注意（Phase 11 での教訓）**
 - exe を手で起動するときも、`BS_INSTANCE_NAME`、`BS_REG_NAME`、一時フォルダの `APPDATA` / `LOCALAPPDATA` を必ず設定する。`browsers.json` が壊れていると、検出した実際のブラウザが起動する（Phase 11 では Chrome が開いた）。

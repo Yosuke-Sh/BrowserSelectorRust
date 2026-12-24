@@ -1,6 +1,6 @@
 [package]
 name = "bs-app"
-version = "0.9.3"
+version = "1.0.0-rc.1"
 license = "MIT"
 edition = "2024"
 build = "build.rs"
@@ -10,8 +10,8 @@ name = "browser-selector"
 path = "src/main.rs"
 
 [dependencies]
-bs-core = { version = "0.9.3", path = "../bs-core" }
-bs-win = { version = "0.9.3", path = "../bs-win" }
+bs-core = { version = "1.0.0-rc.1", path = "../bs-core" }
+bs-win = { version = "1.0.0-rc.1", path = "../bs-win" }
 log = "0.4"
 serde_json = "1"
 uuid = "1"
