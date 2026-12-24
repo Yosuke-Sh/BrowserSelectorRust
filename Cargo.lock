@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "bs-app"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bs-core",
  "bs-win",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "bs-core"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "lexopt",
  "serde",
@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "bs-win"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bs-core",
  "windows 0.101.0",

@@ -1,6 +1,6 @@
 # BrowserSelector (Rust版)
 
-URL を開くブラウザを、そのつど選べる Windows 用ツールです。WPF 版 [BrowserSelector](https://github.com/Yosuke-Sh/BrowserSelector) を、Rust の学習と「常駐時のメモリ使用量の最小化」を目的に移植しました。最新版は [Releases](https://github.com/Yosuke-Sh/BrowserSelectorRust/releases) を参照してください（1.0 より前の版は、プレリリースとして公開しています）。
+URL を開くブラウザを、そのつど選べる Windows 用ツールです。WPF 版 [BrowserSelector](https://github.com/Yosuke-Sh/BrowserSelector) を、Rust の学習と「常駐時のメモリ使用量の最小化」を目的に移植しました。最新版は [Releases](https://github.com/Yosuke-Sh/BrowserSelectorRust/releases) を参照してください。
 
 [<img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="48">](https://slint.dev)
 
