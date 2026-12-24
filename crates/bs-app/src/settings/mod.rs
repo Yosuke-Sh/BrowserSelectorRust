@@ -7,6 +7,7 @@
 mod browsers;
 mod forms;
 mod rules;
+mod transfer;
 
 use crate::ui::{SettingsWindow, Tr, VisualData};
 use crate::{app, picker};
@@ -36,6 +37,8 @@ struct State {
     editing_rule: Option<Option<usize>>,
     /// File the icon dialog is showing icons of.
     icon_source: String,
+    /// Export file shown in the import confirmation, waiting for the answer.
+    importing: Option<bs_core::bundle::Bundle>,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -81,11 +84,13 @@ pub fn open(
         editing_browser: None,
         editing_rule: None,
         icon_source: String::new(),
+        importing: None,
     };
 
     let ui = SettingsWindow::new()?;
     let dark = picker::is_dark(state.app.theme_mode);
     ui.set_dark(dark);
+    ui.set_ui_font(picker::ui_font(&state.app.language).into());
     ui.set_keep_on_top(keep_on_top);
 
     // Localization: the Slint side calls `Tr.t(key)`; the I18n lives in the closure.
@@ -103,6 +108,7 @@ pub fn open(
     browsers::hook(&ui, &shared);
     rules::hook(&ui, &shared);
     forms::hook(&ui, &shared);
+    transfer::hook(&ui, &shared);
     crate::update_ui::hook_settings(&ui);
 
     let (s, w) = (shared.clone(), weak.clone());

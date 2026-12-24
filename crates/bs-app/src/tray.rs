@@ -28,8 +28,6 @@ pub fn create(i18n: &I18n) -> Result<Tray, slint::PlatformError> {
     tray.set_exit_text(i18n.get("TrayMenu.Exit").into());
     tray.on_open(app::open_from_tray);
     tray.on_settings(app::open_settings);
-    tray.on_exit(|| {
-        let _ = slint::quit_event_loop();
-    });
+    tray.on_exit(app::quit);
     Ok(tray)
 }

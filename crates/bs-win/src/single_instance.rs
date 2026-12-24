@@ -2,7 +2,8 @@
 //! (port of C# `SingleInstanceManager`, but with distinct names so both apps can coexist).
 //!
 //! Protocol: one message per connection; the client writes UTF-8 bytes and closes. An empty
-//! message means "just show yourself". Messages are capped at 64 KiB.
+//! message means "just show yourself". Messages are capped at 64 KiB. The client then flushes,
+//! which returns once the server has read the bytes: a successful send was really received.
 //!
 //! Pipe security: created with the default DACL, which grants write access only to the owner,
 //! SYSTEM and Administrators (others get read-only), so other users cannot inject messages.
@@ -25,10 +26,10 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::core::{HSTRING, Owned};
 
-const DEFAULT_NAME: &str = "BrowserSelectorRust_SingleInstance";
+pub const DEFAULT_NAME: &str = "BrowserSelectorRust_SingleInstance";
 const MAX_MESSAGE: u64 = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -89,6 +90,13 @@ pub fn acquire_named(
     }))
 }
 
+/// True while some process holds the slot called `name`.
+pub fn is_taken(name: &str) -> bool {
+    let name = HSTRING::from(format!("{name}_Mutex"));
+    // SAFETY: NUL-terminated name; `Owned` closes the handle right away.
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name).map(|h| Owned::new(h)) }.is_ok()
+}
+
 fn create_pipe(path: &str) -> io::Result<File> {
     // SAFETY: valid NUL-terminated name, default security attributes.
     let h = unsafe {
@@ -128,9 +136,11 @@ fn serve(pipe: File, stop: &AtomicBool, mut on_message: impl FnMut(String)) {
         }
         let mut buf = Vec::new();
         // A client that vanishes mid-message just yields a short/empty read.
-        let _ = (&pipe).take(MAX_MESSAGE).read_to_end(&mut buf);
-        if stop.load(Ordering::Acquire) {
-            break; // the read was cancelled by `Primary::drop`; not a real message
+        let read = (&pipe).take(MAX_MESSAGE).read_to_end(&mut buf);
+        // While stopping, a complete message still counts: its sender was told it arrived.
+        // An empty one is the wake-up from `Primary::drop`, a failed read was cancelled by it.
+        if stop.load(Ordering::Acquire) && (read.is_err() || buf.is_empty()) {
+            break;
         }
         on_message(String::from_utf8_lossy(&buf).into_owned());
         // SAFETY: as above.
@@ -156,8 +166,13 @@ fn connect(pipe_path: &str) -> io::Result<File> {
 
 impl Secondary {
     /// Sends one message (a URL, or "" to just raise the window) to the primary instance.
+    /// An error means it was not received, typically because the primary was exiting.
     pub fn send(&self, message: &str) -> io::Result<()> {
-        connect(&self.pipe_path)?.write_all(message.as_bytes())
+        let mut pipe = connect(&self.pipe_path)?;
+        pipe.write_all(message.as_bytes())?;
+        // FlushFileBuffers: without it the bytes may be discarded with a closing server.
+        // It cannot hang while the server's pipe thread is alive (it only queues messages).
+        pipe.sync_all()
     }
 }
 
@@ -168,13 +183,16 @@ impl Drop for Primary {
             return;
         };
         // The server may sit in ConnectNamedPipe (wake it with an empty connection) or in a
-        // read from a client that never writes (cancel that read). Repeat until it has noticed
-        // `stop`; give up after a second so exit can never hang.
+        // read from a client that never writes (cancel that read, but only after giving a
+        // real client time to finish). Repeat until it has noticed `stop`; give up after a
+        // second so exit can never hang.
         let handle = HANDLE(server.as_raw_handle());
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while !server.is_finished() && Instant::now() < deadline {
-            // SAFETY: `handle` belongs to the server thread, which we have not joined yet.
-            let _ = unsafe { CancelSynchronousIo(handle) };
+        let start = Instant::now();
+        while !server.is_finished() && start.elapsed() < Duration::from_secs(1) {
+            if start.elapsed() > Duration::from_millis(300) {
+                // SAFETY: `handle` belongs to the server thread, which we have not joined yet.
+                let _ = unsafe { CancelSynchronousIo(handle) };
+            }
             let _ = OpenOptions::new().write(true).open(&self.pipe_path);
             thread::sleep(Duration::from_millis(10));
         }
@@ -190,6 +208,28 @@ mod tests {
     use std::sync::mpsc;
 
     #[test]
+    fn a_send_the_server_never_reads_is_an_error() {
+        let name = format!("BrowserSelectorRustTestFlush_{}", std::process::id());
+        let path = format!(r"\\.\pipe\{name}_Pipe");
+        // Nobody ever reads, with or without the connection having been accepted.
+        for accept in [false, true] {
+            let server = create_pipe(&path).unwrap();
+            let second = Secondary {
+                pipe_path: path.clone(),
+            };
+            let sender = thread::spawn(move || second.send("https://example.com"));
+            thread::sleep(Duration::from_millis(200));
+            assert!(!sender.is_finished(), "send must wait for the reader");
+            if accept {
+                // SAFETY: a valid pipe handle; the client is already connected.
+                let _ = unsafe { ConnectNamedPipe(HANDLE(server.as_raw_handle()), None) };
+            }
+            drop(server);
+            assert!(sender.join().unwrap().is_err(), "accept={accept}");
+        }
+    }
+
+    #[test]
     fn second_instance_forwards_messages() {
         let name = format!("BrowserSelectorRustTest_{}", std::process::id());
         let (tx, rx) = mpsc::channel();
@@ -199,6 +239,7 @@ mod tests {
         .unwrap();
         assert!(matches!(primary, Instance::Primary(_)));
 
+        assert!(is_taken(&name));
         let Instance::Secondary(second) = acquire_named(&name, |_| unreachable!()).unwrap() else {
             panic!("expected secondary");
         };

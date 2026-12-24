@@ -9,6 +9,7 @@ mod common;
 
 use common::*;
 use serde_json::json;
+use std::time::{Duration, Instant};
 use windows::Win32::UI::WindowsAndMessaging::WM_CLOSE;
 
 const URL: &str = "https://example.com";
@@ -71,7 +72,7 @@ fn hotkey_launches_dummy_browser_and_exits() {
     let mut p = sb.spawn(&[URL]);
     let picker = p.wait_main_window();
     sleep_ms(500);
-    picker.key(0x32, Some('2')); // tile 2 = cmd.exe /c exit
+    picker.key(0x32, Some('2')); // tile 2 = the recorder, which exits at once
     assert_eq!(p.wait_exit(10), 0);
     assert!(sb.log_text().contains("launching Dummy"));
 }
@@ -300,6 +301,186 @@ fn picker_with_gradient_and_shadows_stays_under_35_mb() {
     assert!(mb < 35.0, "Private = {mb:.1} MB");
 }
 
+/// The browsers that do not fit are reached by scrolling: the focused tile is always in view.
+#[test]
+fn arrow_keys_scroll_the_focused_tile_into_view() {
+    const VK_LEFT: u16 = 0x25;
+    const VK_RIGHT: u16 = 0x27;
+    let _g = serial();
+    let sb = Sandbox::with_visual(
+        |a| a["BackdropMode"] = json!(4),
+        |v| v["FocusColor"] = json!("#FF0000"),
+    );
+    // 20 tiles in a 491x300 window: most of them are below the bottom edge.
+    let mut list: serde_json::Value = serde_json::from_slice(&sb.file("browsers.json")).unwrap();
+    let recorder = list[1].clone();
+    let many: Vec<_> = (0..20)
+        .map(|i| {
+            let mut b = recorder.clone();
+            b["Id"] = json!(format!("00000000-0000-0000-0000-0000000001{i:02}"));
+            b["IsDefault"] = json!(i == 19); // focused at start
+            b["DisplayOrder"] = json!(i);
+            b
+        })
+        .collect();
+    list = json!(many);
+    std::fs::write(sb.dir().join("browsers.json"), list.to_string()).unwrap();
+
+    let mut p = sb.spawn(&[URL]);
+    let w = p.wait_main_window();
+    sleep_ms(700);
+    // The focus ring is the only pure red on screen; a tile in view shows all four sides.
+    let ring_pixels = || {
+        let shot = w.capture();
+        let (cw, ch) = w.client_size();
+        (0..ch)
+            .flat_map(|y| (0..cw).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.pixel(&shot, x, y) == (255, 0, 0))
+            .count()
+    };
+    let first = ring_pixels();
+    assert!(first > 300, "ring on the last tile at start: {first}");
+    w.key(VK_RIGHT, None); // wraps to the first tile
+    sleep_ms(500);
+    let last = ring_pixels();
+    assert!(
+        last > first * 9 / 10,
+        "ring on the first tile: {last} vs {first}"
+    );
+    w.key(VK_LEFT, None); // and back to the last
+    sleep_ms(500);
+    let back = ring_pixels();
+    assert!(
+        back > first * 9 / 10,
+        "ring back on the last tile: {back} vs {first}"
+    );
+
+    // A tile in the scrolled grid still takes clicks: click the middle of the ring.
+    let shot = w.capture();
+    let (cw, ch) = w.client_size();
+    let red: Vec<(i32, i32)> = (0..ch)
+        .flat_map(|y| (0..cw).map(move |x| (x, y)))
+        .filter(|&(x, y)| w.pixel(&shot, x, y) == (255, 0, 0))
+        .collect();
+    let mid = |v: Vec<i32>| (v.iter().min().unwrap() + v.iter().max().unwrap()) / 2;
+    w.click(
+        mid(red.iter().map(|p| p.0).collect()),
+        mid(red.iter().map(|p| p.1).collect()),
+    );
+    assert_eq!(sb.wait_records(1), [URL]);
+}
+
+#[test]
+fn the_log_keeps_only_scheme_and_host_of_urls() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let file = sb.root.join("secret-dir").join("secret-page.html");
+    let urls = [
+        "https://secret-user:secret-pw@host.test/secret-path?secret-query#secret-fragment"
+            .to_owned(),
+        "browserselector://https://host.test/secret-protocol".to_owned(),
+        file.to_string_lossy().into_owned(),
+    ];
+    for url in &urls {
+        assert_eq!(sb.spawn(&["--silent", url]).wait_exit(20), 0);
+    }
+    assert_eq!(sb.wait_records(3).len(), 3);
+    let log = sb.log_text();
+    assert!(log.contains("https://host.test"), "{log}");
+    assert!(!log.contains("secret"), "{log}");
+}
+
+/// A picker counting down, with the centre of the default tile and an empty spot (client pixels).
+/// Driven by window messages, so it also works on a locked desktop.
+fn counting_picker() -> (Sandbox, Proc, Win, (i32, i32), (i32, i32)) {
+    let sb = Sandbox::with_visual(
+        |a| {
+            a["DefaultDelay"] = json!(4);
+            a["BackdropMode"] = json!(4);
+        },
+        |v| v["FocusColor"] = json!("#FF0000"),
+    );
+    sb.use_recorder();
+    // Keep a real cursor out of the way: its own move would become the baseline.
+    // SAFETY: plain call; it just fails on a locked desktop.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetCursorPos(0, 0);
+    }
+    let mut p = sb.spawn(&[URL]);
+    let w = p.wait_main_window();
+    sleep_ms(700);
+    let shot = w.capture();
+    let (cw, ch) = w.client_size();
+    let red: Vec<(i32, i32)> = (0..ch)
+        .flat_map(|y| (0..cw).map(move |x| (x, y)))
+        .filter(|&(x, y)| w.pixel(&shot, x, y) == (255, 0, 0))
+        .collect();
+    let mid = |v: Vec<i32>| (v.iter().min().unwrap() + v.iter().max().unwrap()) / 2;
+    let tile = (
+        mid(red.iter().map(|p| p.0).collect()),
+        mid(red.iter().map(|p| p.1).collect()),
+    );
+    (sb, p, w, tile, (6, ch - 6))
+}
+
+fn post_at(w: &Win, msg: u32, wparam: usize, (x, y): (i32, i32)) {
+    w.post(msg, wparam, (y as isize) << 16 | (x as isize & 0xFFFF));
+}
+
+/// Windows sends a move when a window appears under a resting cursor: that is not the user.
+#[test]
+fn the_first_mouse_move_does_not_cancel_the_countdown() {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE;
+    let _g = serial();
+    for over_tile in [true, false] {
+        let (sb, mut p, w, tile, empty) = counting_picker();
+        post_at(&w, WM_MOUSEMOVE, 0, if over_tile { tile } else { empty });
+        assert_eq!(p.wait_exit(20), 0);
+        assert_eq!(sb.wait_records(1), [URL], "over_tile={over_tile}");
+    }
+}
+
+#[test]
+fn moving_clicking_or_scrolling_the_mouse_cancels_the_countdown() {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL};
+    let _g = serial();
+    for case in [
+        "tile to empty",
+        "empty to tile",
+        "empty",
+        "click",
+        "url box",
+        "wheel",
+    ] {
+        let (sb, _p, w, tile, empty) = counting_picker();
+        let (from, to) = match case {
+            "tile to empty" => (tile, empty),
+            "empty to tile" => (empty, tile),
+            _ => (empty, (empty.0 + 1, empty.1)), // one pixel is enough
+        };
+        post_at(&w, WM_MOUSEMOVE, 0, from);
+        sleep_ms(100);
+        match case {
+            "click" => post_at(&w, WM_LBUTTONDOWN, 1, from),
+            // The URL field is at y = 60..96 (logical).
+            "url box" => {
+                let at = (w.client_size().0 / 2, (78.0 * w.scale()) as i32);
+                post_at(&w, WM_LBUTTONDOWN, 1, at);
+            }
+            // The wheel message carries screen coordinates; the position is not used.
+            "wheel" => w.post(WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, 0),
+            _ => post_at(&w, WM_MOUSEMOVE, 0, to),
+        }
+        sleep_ms(4500); // past the countdown
+        assert!(
+            sb.log_text().contains("countdown cancelled by user input"),
+            "{case}: {}",
+            sb.log_text()
+        );
+        assert!(sb.records().is_empty(), "{case}");
+    }
+}
+
 // ---------------------------------------------------------------- settings window
 
 #[test]
@@ -451,6 +632,145 @@ fn esc_closes_an_open_dialog_but_not_the_settings_window() {
     assert_eq!(p.wait_exit(10), 0);
 }
 
+// ---------------------------------------------------------------- export / import
+
+/// The settings window, with the two footer buttons (left of Save and Cancel).
+fn transfer_window(sb: &Sandbox) -> (Proc, Win) {
+    let mut p = sb.spawn(&["--settings"]);
+    let w = p.wait_main_window();
+    sleep_ms(800);
+    (p, w)
+}
+
+fn click_footer(w: &Win, x: f64) {
+    let (cw, ch) = w.client_size();
+    let scale = cw as f64 / 820.0;
+    w.click((x * scale) as i32, ch - (28.0 * scale) as i32);
+}
+const EXPORT_X: f64 = 67.0;
+const IMPORT_X: f64 = 185.0;
+
+#[test]
+fn export_writes_the_saved_settings_to_the_chosen_file() {
+    let _g = serial();
+    let sb = Sandbox::new(|_| {});
+    let before = sb.snapshot();
+    let (mut p, w) = transfer_window(&sb);
+    click_footer(&w, EXPORT_X);
+    let target = sb.root.join("exported.json");
+    choose_file(&mut p, &target, "BrowserSelector-settings");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !target.exists() && Instant::now() < end {
+        sleep_ms(50);
+    }
+    if !target.exists() {
+        // Where did it go? Names only, from the places a dialog falls back to.
+        let home = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        let places = [
+            sb.root.clone(),
+            home.join("Documents"),
+            home.join("Desktop"),
+            ".".into(),
+        ];
+        for json in places
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+        {
+            println!("found {}", json.display());
+        }
+        panic!("no export at {}\n{}", target.display(), sb.log_text());
+    }
+    sleep_ms(200); // until it is fully written
+    let text = std::fs::read(&target).unwrap();
+    let bundle = bs_core::bundle::Bundle::parse(&text).unwrap();
+    assert_eq!(bundle.browsers.len(), 2);
+    sleep_ms(500);
+    assert_eq!(sb.snapshot(), before, "exporting changes nothing");
+    w.post(WM_CLOSE, 0, 0);
+    assert_eq!(p.wait_exit(10), 0);
+}
+
+#[test]
+fn import_asks_first_and_a_later_save_keeps_the_imported_settings() {
+    let _g = serial();
+    let sb = Sandbox::new(|_| {});
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bs-core/tests/fixtures/export_v1.json")
+        .canonicalize()
+        .unwrap();
+    // The dialog does not take the `\\?\` form.
+    let file = std::path::PathBuf::from(file.to_string_lossy().trim_start_matches(r"\\?\"));
+    let broken = sb.root.join("broken.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &broken,
+        text.replace("\"Priority\": 50", "\"Priority\": 500"),
+    )
+    .unwrap();
+    let before = sb.snapshot();
+    let (mut p, w) = transfer_window(&sb);
+
+    click_footer(&w, IMPORT_X);
+    choose_file(&mut p, &broken, "");
+    wait_for("refusal", 10, || {
+        sb.log_text()
+            .contains("settings import refused")
+            .then_some(())
+    });
+    sleep_ms(500);
+    assert_eq!(sb.snapshot(), before);
+
+    // Esc on the confirmation changes nothing.
+    click_footer(&w, IMPORT_X);
+    choose_file(&mut p, &file, "");
+    sleep_ms(800);
+    w.esc();
+    sleep_ms(800);
+    assert_eq!(sb.snapshot(), before, "cancelled");
+    assert!(p.running());
+
+    // By keyboard: Tab to "Import", Space.
+    click_footer(&w, IMPORT_X);
+    choose_file(&mut p, &file, "");
+    sleep_ms(800);
+    w.key(0x09, Some('\t'));
+    sleep_ms(300);
+    w.key(0x20, Some(' '));
+    wait_for("import", 10, || {
+        sb.log_text().contains("settings imported").then_some(())
+    });
+    sleep_ms(800);
+    let imported = sb.snapshot();
+    assert_ne!(imported, before);
+    let app: serde_json::Value = serde_json::from_slice(&sb.file("appsettings.json")).unwrap();
+    assert_eq!(app["DefaultDelay"], 5);
+    assert_eq!(
+        app["RegisterProtocol"], false,
+        "this machine's value is kept"
+    );
+    for (name, old) in ["appsettings.json", "browsers.json"].iter().zip(&before) {
+        let backup = sb.dir().join("backup-before-import").join(name);
+        assert_eq!(&std::fs::read(backup).unwrap(), old);
+    }
+
+    // Save (the left one of the two buttons in the bottom-right corner).
+    click_footer(&w, 820.0 - 185.0);
+    wait_for("save", 10, || {
+        sb.log_text().contains("settings saved").then_some(())
+    });
+    let browsers: serde_json::Value = serde_json::from_slice(&sb.file("browsers.json")).unwrap();
+    assert_eq!(browsers[0]["Name"], "Imported One");
+    assert_eq!(browsers.as_array().unwrap().len(), 2);
+    let app: serde_json::Value = serde_json::from_slice(&sb.file("appsettings.json")).unwrap();
+    assert_eq!(app["DefaultDelay"], 5);
+    assert_eq!(app["Language"], "ja-JP");
+    drop(p);
+}
+
 // ---------------------------------------------------------------- system integration
 
 #[test]
@@ -532,3 +852,273 @@ fn saving_settings_toggles_autostart_from_the_registry_state() {
 
 /// Position of the "start with Windows" checkbox in the settings window at 820 logical px.
 const AUTOSTART_BOX: (f64, f64) = (40.0, 222.0);
+
+// ---------------------------------------------------------------- the URL itself
+
+/// Escapes that change meaning when decoded.
+const ESCAPED: &str =
+    "https://a.test/login?next=https%3A%2F%2Fb.test%2F%3Fx%3D1%26y%3D2&z=C%23%20100%25#f%2Fg";
+
+fn recording_sandbox() -> Sandbox {
+    let sb = Sandbox::new(|_| {});
+    sb.use_recorder();
+    sb
+}
+
+#[test]
+fn urls_reach_the_browser_unchanged_by_every_route() {
+    let _g = serial();
+    let sb = recording_sandbox();
+
+    // Direct launch.
+    assert_eq!(sb.spawn(&["--silent", ESCAPED]).wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [ESCAPED]);
+
+    // Picker.
+    sb.clear_records();
+    let mut p = sb.spawn(&[ESCAPED]);
+    let picker = p.wait_main_window();
+    sleep_ms(500);
+    picker.enter();
+    assert_eq!(p.wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [ESCAPED]);
+
+    // Forwarded to a resident instance.
+    sb.clear_records();
+    let _resident = sb.spawn(&["--tray"]);
+    sleep_ms(1500);
+    assert_eq!(sb.spawn(&["--silent", ESCAPED]).wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [ESCAPED]);
+}
+
+#[test]
+fn an_overlong_url_is_reported_and_never_truncated() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let url = |len: usize| format!("https://a.test/{}", "a".repeat(len - 15));
+
+    let longest = url(bs_core::cli::MAX_URL_LENGTH);
+    assert_eq!(sb.spawn(&["--silent", &longest]).wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [longest]);
+
+    sb.clear_records();
+    let mut p = sb.spawn(&["--silent", &url(bs_core::cli::MAX_URL_LENGTH + 1)]);
+    let pid = p.pid();
+    let dlg = wait_for("error box", 15, || {
+        windows_of(pid)
+            .into_iter()
+            .find(|w| w.visible && w.is_dialog())
+    });
+    dlg.post(WM_CLOSE, 0, 0);
+    assert_eq!(p.wait_exit(10), 1);
+    assert!(sb.wait_records(0).is_empty());
+}
+
+// ---------------------------------------------------------------- links opened at the same time
+
+/// Starts one `--silent` process per URL (all at once unless `sequential`), then checks that
+/// every one succeeded and every URL was opened exactly once.
+fn open_links(sb: &Sandbox, tag: &str, n: usize, sequential: bool) {
+    sb.clear_records();
+    let urls: Vec<String> = (0..n)
+        .map(|i| format!("https://a.test/{tag}/{i}"))
+        .collect();
+    let mut procs = Vec::new();
+    for url in &urls {
+        let mut p = sb.spawn(&["--silent", url]);
+        if sequential {
+            assert_eq!(p.wait_exit(30), 0, "{url}");
+        }
+        procs.push(p);
+    }
+    for p in &mut procs {
+        assert_eq!(p.wait_exit(30), 0, "{tag}");
+    }
+    assert_opened_once(sb, urls);
+}
+
+fn assert_opened_once(sb: &Sandbox, mut urls: Vec<String>) {
+    let mut got = sb.wait_records(urls.len());
+    if got.len() != urls.len() {
+        let records: Vec<_> = std::fs::read_dir(sb.root.join("records"))
+            .map(|d| d.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        eprintln!("records: {records:?}\n{}", sb.log_text());
+    }
+    got.sort();
+    urls.sort();
+    assert_eq!(got, urls);
+}
+
+#[test]
+fn links_opened_at_once_without_a_resident_all_arrive() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    open_links(&sb, "sequential", 4, true);
+    for round in 0..8 {
+        open_links(&sb, &format!("round{round}"), 4, false);
+    }
+    open_links(&sb, "burst", 16, false);
+}
+
+#[test]
+fn links_forwarded_at_once_to_a_resident_all_arrive() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let mut resident = sb.spawn(&["--tray"]);
+    sleep_ms(1500);
+    for round in 0..4 {
+        open_links(&sb, &format!("resident{round}"), 8, false);
+    }
+    assert!(resident.running());
+}
+
+#[test]
+fn a_link_forwarded_while_the_picker_closes_is_not_lost() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    for round in 0..16u64 {
+        sb.wait_idle();
+        sb.clear_records();
+        let mut first = sb.spawn(&["https://a.test/first"]);
+        let picker = first.wait_main_window();
+        sleep_ms(300);
+        let url = format!("https://a.test/closing{round}");
+        // Odd rounds open a second picker, which must survive the close of the first one.
+        let silent = round % 2 == 0;
+        let args: &[&str] = if silent { &["--silent", &url] } else { &[&url] };
+        let mut second = sb.spawn(args);
+        sleep_ms(round / 2 * 12); // sweep the moment Esc arrives across the forwarding
+        picker.esc();
+        if !silent {
+            // The second picker may belong to the first process, the second one (if it
+            // became the primary) or a third one (a link that arrived too late).
+            wait_for("second picker", 20, || {
+                for w in windows_of_test_exe() {
+                    if w.hwnd != picker.hwnd {
+                        sleep_ms(300);
+                        w.enter();
+                        sleep_ms(700);
+                    }
+                }
+                (!sb.records().is_empty()).then_some(())
+            });
+        }
+        assert_eq!(first.wait_exit(20), 0);
+        assert_eq!(second.wait_exit(20), 0);
+        assert_opened_once(&sb, vec![url]);
+    }
+}
+
+#[test]
+fn links_racing_with_quit_are_not_lost() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    for round in 0..8 {
+        sb.wait_idle();
+        sb.clear_records();
+        let resident = (round % 2 == 0).then(|| {
+            let p = sb.spawn(&["--tray"]);
+            sleep_ms(1200);
+            p
+        });
+        let urls: Vec<String> = (0..4)
+            .map(|i| format!("https://a.test/quit{round}/{i}"))
+            .collect();
+        let mut procs: Vec<Proc> = urls[..2]
+            .iter()
+            .map(|u| sb.spawn(&["--silent", u]))
+            .collect();
+        procs.push(sb.spawn(&["--quit"]));
+        procs.extend(urls[2..].iter().map(|u| sb.spawn(&["--silent", u])));
+        for p in &mut procs {
+            assert_eq!(p.wait_exit(30), 0);
+        }
+        assert_opened_once(&sb, urls);
+        if let Some(mut r) = resident {
+            assert_eq!(r.wait_exit(15), 0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- settings changed meanwhile
+
+#[test]
+fn a_launch_does_not_roll_back_browsers_edited_while_the_picker_was_open() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let browsers =
+        || -> serde_json::Value { serde_json::from_slice(&sb.file("browsers.json")).unwrap() };
+    let used = browsers()[0]["UseCount"].as_i64().unwrap_or(0);
+
+    let mut p = sb.spawn(&[URL]);
+    let picker = p.wait_main_window();
+    sleep_ms(500);
+    let mut edited = browsers();
+    let mut added = edited[0].clone();
+    added["Id"] = json!("00000000-0000-0000-0000-000000000009");
+    added["Name"] = json!("Added");
+    added["IsDefault"] = json!(false);
+    added["DisplayOrder"] = json!(2);
+    edited.as_array_mut().unwrap().push(added);
+    std::fs::write(sb.dir().join("browsers.json"), edited.to_string()).unwrap();
+
+    picker.enter();
+    assert_eq!(p.wait_exit(15), 0);
+    assert_eq!(sb.wait_records(1), [URL]);
+    let after = browsers();
+    assert_eq!(after.as_array().unwrap().len(), 2, "{after}");
+    assert_eq!(after[0]["UseCount"], json!(used + 1));
+    assert_eq!(after[1]["Name"], json!("Added"));
+}
+
+// ---------------------------------------------------------------- local files and protocol
+
+#[test]
+fn local_html_files_are_opened_as_file_urls() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    for (path, url) in [
+        (
+            r"C:\tmp\my page #1 100% 日本.html",
+            "file:///C:/tmp/my%20page%20%231%20100%25%20%E6%97%A5%E6%9C%AC.html",
+        ),
+        (r"\\server\share\a.htm", "file://server/share/a.htm"),
+    ] {
+        sb.clear_records();
+        assert_eq!(sb.spawn(&["--silent", path]).wait_exit(15), 0);
+        assert_eq!(sb.wait_records(1), [url]);
+
+        sb.clear_records();
+        let mut p = sb.spawn(&[path]);
+        let picker = p.wait_main_window();
+        sleep_ms(500);
+        picker.enter();
+        assert_eq!(p.wait_exit(15), 0);
+        assert_eq!(sb.wait_records(1), [url]);
+    }
+}
+
+#[test]
+fn the_custom_protocol_prefix_is_removed() {
+    let _g = serial();
+    let sb = recording_sandbox();
+    let url = "https://example.com/a?x=%26";
+    for arg in [
+        format!("browserselector://{url}"),
+        format!("BrowserSelector://{url}"),
+    ] {
+        sb.clear_records();
+        assert_eq!(sb.spawn(&["--silent", &arg]).wait_exit(15), 0);
+        assert_eq!(sb.wait_records(1), [url]);
+    }
+    // Web pages can trigger the protocol, so it must not reach local files.
+    sb.clear_records();
+    for local in [
+        r"browserselector://C:\a.html",
+        "browserselector://file:///C:/a.html",
+    ] {
+        assert_eq!(sb.spawn(&["--silent", local]).wait_exit(15), 0);
+    }
+    assert!(sb.wait_records(0).is_empty());
+}

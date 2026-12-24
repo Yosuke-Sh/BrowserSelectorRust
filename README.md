@@ -1,6 +1,10 @@
 # BrowserSelector (Rust版)
 
-URL を開くブラウザを、そのつど選べる Windows 用ツールです。WPF 版 [BrowserSelector](https://github.com/Yosuke-Sh/BrowserSelector) を、Rust の学習と「常駐時のメモリ使用量の最小化」を目的に移植しました。バージョンは 0.9.0（リリース候補）です。
+URL を開くブラウザを、そのつど選べる Windows 用ツールです。WPF 版 [BrowserSelector](https://github.com/Yosuke-Sh/BrowserSelector) を、Rust の学習と「常駐時のメモリ使用量の最小化」を目的に移植しました。最新版は [Releases](https://github.com/Yosuke-Sh/BrowserSelectorRust/releases) を参照してください（1.0 より前の版は、プレリリースとして公開しています）。
+
+[<img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="48">](https://slint.dev)
+
+画面の描画には [Slint](https://slint.dev) を、Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0 のもとで使用しています。
 
 ## 特徴
 
@@ -11,6 +15,7 @@ URL を開くブラウザを、そのつど選べる Windows 用ツールです�
 - **既定のブラウザ候補として登録**: 管理者権限なし（HKCU のみ）で登録でき、Windows の「既定のアプリ」から選べます。
 - **自動更新**: GitHub Releases を確認し、SHA256 を検証してその場で置き換えます。
 - **多言語**: 日本語 / 英語 / 中国語（簡体字）。
+- **設定のエクスポート / インポート**: 設定を 1 つのファイルにまとめて移行できます。取り込む前に、起動するプログラムと引数を確認できます。
 - **WPF 版の設定を引き継ぎ**: 初回起動時に WPF 版の設定をコピーして取り込みます（元ファイルは変更しません）。
 
 ## スクリーンショット
@@ -18,6 +23,10 @@ URL を開くブラウザを、そのつど選べる Windows 用ツールです�
 準備中です（`docs/images/` に置く予定です）。
 
 ## インストール
+
+ダウンロードは [Releases](https://github.com/Yosuke-Sh/BrowserSelectorRust/releases) からです。
+
+**SmartScreen の警告**: このアプリはコード署名をしていないため、ダウンロードしたインストーラや exe を実行すると「Windows によって PC が保護されました」と表示されることがあります。入手元が上記の Releases であることを確認し（同じ場所の `SHA256SUMS.txt` でハッシュも照合できます）、「詳細情報」→「実行」を選んでください。
 
 - **インストーラ**: GitHub Releases の `BrowserSelectorRust-Setup-<バージョン>.exe` を実行します。管理者権限は不要で、`%LOCALAPPDATA%\Programs\BrowserSelectorRust` に入ります。タスクとして「既定のブラウザ候補として登録」「Windows 起動時に自動起動」を選べます。上書きインストールで更新でき、アンインストール時は設定を削除するか確認します。
 - **ポータブル版**: `browser-selector-<バージョン>-x64.zip` を展開して `browser-selector.exe` を実行します。
@@ -73,7 +82,10 @@ WPF 版の値は PLAN.md の目標策定時の目安であり、同じ条件で�
 cargo build --release -p bs-app
 ```
 
-出力は `target\release\browser-selector.exe` です。配布物（zip、インストーラ、`SHA256SUMS.txt`）は `scripts/package-release.ps1` で `dist/` に作ります（インストーラには Inno Setup 6 が必要: `winget install JRSoftware.InnoSetup`）。
+出力は `target\release\browser-selector.exe` です。配布物（zip、インストーラ、`SHA256SUMS.txt`）は `scripts/package-release.ps1` で `dist/` に作ります。次の 2 つが必要です。
+
+- Inno Setup 6: `winget install JRSoftware.InnoSetup`
+- cargo-about（第三者ライセンス一覧の生成）: `cargo install cargo-about --locked --version 0.9.3 --features cli`
 
 ## テスト
 
@@ -83,7 +95,7 @@ cargo test --release -p bs-app --test e2e -- --test-threads=1       # E2E（実 
 cargo test --release -p bs-app --test update -- --test-threads=1    # 更新（偽サーバーを使うE2E）
 ```
 
-E2E は画面のあるデスクトップで実行してください。テストは一時フォルダの設定を使い、実際のブラウザの起動や本物のレジストリ登録は行いません（登録系は使い捨ての名前を使い、終了時に必ず削除します）。実行中はウィンドウが一時的に表示されます。CI と同じ確認は `cargo fmt --all --check` と `cargo clippy --workspace --all-targets -- -D warnings` です。
+E2E は画面のあるデスクトップで実行してください。テストは一時フォルダの設定を使い、実際のブラウザの起動や本物のレジストリ登録は行いません（登録系は使い捨ての名前を使い、終了時に必ず削除します）。実行中はウィンドウが一時的に表示されます。CI と同じ確認は `cargo deny check`（`cargo install cargo-deny --locked`）、`cargo fmt --all --check` と `cargo clippy --workspace --all-targets -- -D warnings` です。
 
 ## プロジェクト構成
 
@@ -101,4 +113,6 @@ E2E は画面のあるデスクトップで実行してください。テスト�
 
 ## ライセンス
 
-未定です（LICENSE ファイルはまだありません）。
+このアプリは [MIT ライセンス](LICENSE) です。
+
+使用しているライブラリのライセンスは、zip とインストーラに含まれる `THIRD-PARTY-LICENSES.txt` にまとめています（`cargo-about` で生成。設定は `about.toml`）。Slint は Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0 のもとで使用しています。

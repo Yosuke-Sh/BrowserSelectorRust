@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag vX.Y.Z (or vX.Y.Z-beta.1: marked as a prerelease) to publish a release.
 # Asset layout (what the in-app updater expects, see crates/bs-core/src/update.rs):
-#   browser-selector-X.Y.Z-x64.zip         browser-selector.exe
+#   browser-selector-X.Y.Z-x64.zip         browser-selector.exe, LICENSE, THIRD-PARTY-LICENSES.txt
 #   BrowserSelectorRust-Setup-X.Y.Z.exe    Inno Setup installer (per-user)
 #   SHA256SUMS.txt                         "<hex>  <file name>" per asset
 
@@ -18,7 +18,7 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Version from tag
         id: version
@@ -29,22 +29,31 @@ jobs:
             Write-Error "Tag '${{ github.ref_name }}' is not vMAJOR.MINOR.PATCH[-pre]"
             exit 1
           }
-          $cargo = (Select-String -Path crates/bs-app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ($cargo -ne ($version -replace '-.*$', '')) {
-            Write-Error "Cargo.toml version $cargo does not match tag $version"
-            exit 1
+          # Exact match, including -rc.1: the exe, the file names and the updater all use it.
+          foreach ($crate in 'bs-core', 'bs-win', 'bs-app') {
+            $cargo = (Select-String -Path "crates/$crate/Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+            if ($cargo -cne $version) {
+              Write-Error "crates/$crate/Cargo.toml version $cargo does not match tag $version"
+              exit 1
+            }
           }
           "VERSION=$version" >> $env:GITHUB_OUTPUT
           "PRERELEASE=$(($version.Contains('-') -or $version.StartsWith('0.')).ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # For THIRD-PARTY-LICENSES.txt. Pinned: about.toml works around a bug of this version.
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
 
       - name: Install Inno Setup
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y --no-progress
+            choco install innosetup --version 6.7.1 -y --no-progress
           }
 
       # Builds the exe, the installer, the zip and SHA256SUMS.txt into dist/.
@@ -52,7 +61,7 @@ jobs:
         shell: pwsh
         run: ./scripts/package-release.ps1
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.ref_name }}
           name: BrowserSelectorRust ${{ github.ref_name }}

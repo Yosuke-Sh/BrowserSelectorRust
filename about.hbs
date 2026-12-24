@@ -1,0 +1,22 @@
+BrowserSelector (Rust) - Third-party licences
+
+browser-selector.exe contains or was built with the following crates.
+Where a crate offers a choice of licences, the one listed here is the one used.
+
+{{#each overview}}
+  {{{name}}} ({{{id}}}): {{count}}
+{{/each}}
+
+{{#each licenses}}
+================================================================================
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{crate.version}}{{#if crate.repository}} - {{{crate.repository}}}{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+
+{{{text}}}
+
+{{/each}}

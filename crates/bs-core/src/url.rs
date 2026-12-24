@@ -120,13 +120,107 @@ fn split_host_port(s: &str) -> Option<(&str, Option<u16>)> {
 fn has_known_scheme(url: &str) -> bool {
     ["http://", "https://", "ftp://", "file://"]
         .iter()
-        .any(|p| url.starts_with(p))
+        .any(|p| {
+            url.get(..p.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(p))
+        })
+}
+
+/// Decodes `%XX` escapes; `None` if the result is not valid UTF-8. Only for matching rules
+/// against readable text: the URL that is opened is never decoded.
+pub fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok());
+        match (bytes[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `C:\...` or `\\server\...` (not the `\\?\` and `\\.\` device forms).
+fn is_local_path(s: &str) -> bool {
+    matches!(s.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic())
+        || s.strip_prefix(r"\\")
+            .is_some_and(|rest| !rest.starts_with(['?', '.', '\\']))
+}
+
+/// The `file:` URL of an absolute Windows path, `None` for anything else.
+fn file_url(path: &str) -> Option<String> {
+    if !is_local_path(path) {
+        return None;
+    }
+    let mut url = String::from(if path.starts_with('\\') {
+        "file:"
+    } else {
+        "file:///"
+    });
+    for b in path.bytes() {
+        match b {
+            b'\\' => url.push('/'),
+            _ if b.is_ascii_alphanumeric() || b"-._~/:!$&'()*+,;=@".contains(&b) => {
+                url.push(char::from(b));
+            }
+            _ => url.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(url)
+}
+
+/// What follows `<protocol>://` if `url` uses our custom protocol (C# `ExtractUrlFromProtocol`).
+/// Browsers read the inner `https:` as a host with an empty port and drop its colon, so
+/// `https//` is repaired.
+pub fn strip_protocol(url: &str, protocol: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    if !scheme.eq_ignore_ascii_case(protocol) {
+        return None;
+    }
+    let rest = rest.trim();
+    Some(match rest.split_once("//") {
+        Some((s @ ("http" | "https"), tail)) => format!("{s}://{tail}"),
+        _ => rest.into(),
+    })
+}
+
+/// A URL as it may appear in the log: scheme and host only. No path, query, user name or
+/// password, and nothing at all about local files.
+pub fn for_log(url: &str) -> String {
+    if is_local(url.trim()) {
+        return "(local file)".into();
+    }
+    ParsedUrl::parse(&add_protocol_if_needed(url)).map_or_else(
+        || "(unparsed URL)".into(),
+        |u| format!("{}://{}", u.scheme, u.host),
+    )
+}
+
+/// A local file or network share, as a path or a `file:` URL.
+pub fn is_local(url: &str) -> bool {
+    is_local_path(url)
+        || url
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
 }
 
 /// `UrlService.AddProtocolIfNeeded(string)`: prefixes `https://` unless a known scheme is present.
+/// Absolute Windows paths (how `.html` files arrive) become `file:` URLs.
 pub fn add_protocol_if_needed(url: &str) -> String {
     let url = url.trim();
-    if url.is_empty() || has_known_scheme(url) {
+    if let Some(file) = file_url(url) {
+        file
+    } else if url.is_empty() || has_known_scheme(url) {
         url.into()
     } else {
         format!("https://{url}")
@@ -148,9 +242,11 @@ pub fn normalize(url: &str) -> String {
     ParsedUrl::parse(&candidate).map_or(candidate, |u| u.canonical())
 }
 
-/// `UrlService.ValidateUrlAsync`: absolute http, https or ftp URL.
+/// `UrlService.ValidateUrlAsync`: absolute http, https or ftp URL, plus `file:` (for `.html`
+/// files; the C# version rejected it).
 pub fn is_valid(url: &str) -> bool {
-    ParsedUrl::parse(url).is_some_and(|u| matches!(u.scheme.as_str(), "http" | "https" | "ftp"))
+    ParsedUrl::parse(url)
+        .is_some_and(|u| matches!(u.scheme.as_str(), "http" | "https" | "ftp" | "file"))
 }
 
 /// `UrlService.ExtractDomain`: host of the normalized URL, or empty.
@@ -161,6 +257,21 @@ pub fn extract_domain(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn for_log_keeps_scheme_and_host_only() {
+        for (url, want) in [
+            ("https://u:p@Host.test:8443/a?b#c", "https://host.test"),
+            ("host.test/a?token=1", "https://host.test"),
+            ("u:p@host.test", "https://host.test"),
+            (r"C:\Users\me\a.html", "(local file)"),
+            (r"\\server\share\a.html", "(local file)"),
+            ("FILE:///c:/a.html", "(local file)"),
+            ("https://u:pa/ss@host.test", "(unparsed URL)"),
+        ] {
+            assert_eq!(for_log(url), want, "{url}");
+        }
+    }
 
     #[test]
     fn normalize_adds_https() {
@@ -200,7 +311,8 @@ mod tests {
         assert!(is_valid("ftp://example.com"));
         assert!(!is_valid("invalid-url"));
         assert!(!is_valid(""));
-        assert!(!is_valid("file:///C:/a.txt"));
+        assert!(is_valid("file:///C:/a.html"));
+        assert!(is_valid("file://server/share/a.html"));
         assert!(!is_valid("javascript:alert(1)"));
     }
 
@@ -216,6 +328,49 @@ mod tests {
         assert_eq!(add_protocol_if_needed("example.com"), "https://example.com");
         assert_eq!(add_protocol_if_needed("http://a.com"), "http://a.com");
         assert_eq!(add_protocol_if_needed(""), "");
+        assert_eq!(add_protocol_if_needed("HTTPS://a.com"), "HTTPS://a.com");
+    }
+
+    #[test]
+    fn local_paths_become_file_urls() {
+        for (path, url) in [
+            (
+                r"C:\a b\#1 100%?.html",
+                "file:///C:/a%20b/%231%20100%25%3F.html",
+            ),
+            ("d:/x/é.htm", "file:///d:/x/%C3%A9.htm"),
+            (r"\\server\share\a.html", "file://server/share/a.html"),
+        ] {
+            assert_eq!(add_protocol_if_needed(path), url);
+            assert_eq!(add_protocol_if_needed(url), url); // converted only once
+            assert!(is_valid(url), "{url}");
+        }
+        for not_a_path in ["c:8080", "//example.com/x", r"\\?\C:\a"] {
+            assert!(add_protocol_if_needed(not_a_path).starts_with("https://"));
+        }
+    }
+
+    #[test]
+    fn custom_protocol() {
+        let strip = |u| strip_protocol(u, "browserselector");
+        for (url, inner) in [
+            ("BrowserSelector://https://a.com/", "https://a.com/"),
+            ("browserselector://https//a.com//b", "https://a.com//b"),
+            ("browserselector://http//a.com", "http://a.com"),
+            ("browserselector://a.com//b", "a.com//b"),
+        ] {
+            assert_eq!(strip(url).as_deref(), Some(inner));
+        }
+        assert_eq!(strip("https://a.com/?u=browserselector://x"), None);
+        assert!(is_local(r"C:\a") && is_local("FILE:///C:/a") && is_local(r"\\host\x"));
+        assert!(!is_local("https://a.com") && !is_local("a.com"));
+    }
+
+    #[test]
+    fn decoding() {
+        assert_eq!(percent_decode("a%E3%81%82%20b").as_deref(), Some("aあ b"));
+        assert_eq!(percent_decode("a%zzb%").as_deref(), Some("a%zzb%"));
+        assert_eq!(percent_decode("a%FFb"), None);
     }
 
     #[test]

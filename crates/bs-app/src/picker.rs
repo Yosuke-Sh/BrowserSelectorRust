@@ -168,8 +168,8 @@ struct Session {
     ui: slint::Weak<Picker>,
     store: SettingsStore,
     i18n: I18n,
-    /// All browsers (indices stay valid for saving); `visible` indexes the enabled ones in tile order.
-    browsers: RefCell<Vec<Browser>>,
+    /// All browsers; `visible` indexes the enabled ones in tile order.
+    browsers: Vec<Browser>,
     visible: Vec<usize>,
     columns: usize,
     close_after_launch: bool,
@@ -181,6 +181,7 @@ impl Session {
     /// Any user interaction stops the countdown and hides the badge.
     fn on_activity(&self) {
         if self.countdown.borrow_mut().pause() {
+            log::info!("countdown cancelled by user input");
             self.timer.stop();
             if let Some(ui) = self.ui.upgrade() {
                 ui.set_countdown(0);
@@ -201,7 +202,7 @@ impl Session {
                 let slot = self
                     .visible
                     .iter()
-                    .position(|&i| self.browsers.borrow()[i].is_default)
+                    .position(|&i| self.browsers[i].is_default)
                     .unwrap_or(0);
                 self.launch(slot, false);
             }
@@ -213,14 +214,11 @@ impl Session {
             return false;
         };
         let focused = ui.get_focused_index().max(0) as usize;
-        let hotkeys: Vec<String> = {
-            let browsers = self.browsers.borrow();
-            self.visible
-                .iter()
-                .map(|&i| browsers[i].hotkey.clone())
-                .collect()
-        };
-        let hotkeys: Vec<&str> = hotkeys.iter().map(String::as_str).collect();
+        let hotkeys: Vec<&str> = self
+            .visible
+            .iter()
+            .map(|&i| self.browsers[i].hotkey.as_str())
+            .collect();
         match key_action(text, ctrl, shift, focused, &hotkeys) {
             KeyAction::Close => app::request_close(),
             KeyAction::Launch { slot, keep_open } => self.launch(slot, keep_open),
@@ -248,7 +246,7 @@ impl Session {
             ui.set_error_text(self.i18n.get("MessageBox.InputError").into());
             return;
         }
-        let result = app::launch_browser(&self.store, &mut self.browsers.borrow_mut(), index, &url);
+        let result = app::launch_browser(&self.store, &self.browsers[index], &url, &self.i18n);
         match result {
             Ok(()) if self.close_after_launch && !keep_open => app::request_close(),
             Ok(()) => ui.set_error_text("".into()),
@@ -332,6 +330,16 @@ pub fn is_dark(mode: ThemeMode) -> bool {
         ThemeMode::Light => false,
         ThemeMode::Dark => true,
         ThemeMode::System => bs_win::theme::system_is_dark(),
+    }
+}
+
+/// On a Japanese Windows the fallback for Han text is a Japanese font, which lacks many
+/// Simplified Chinese characters (they come out blank). "" is the system font.
+pub fn ui_font(language: &str) -> &'static str {
+    if language.starts_with("zh") {
+        "Microsoft YaHei UI"
+    } else {
+        ""
     }
 }
 
@@ -420,6 +428,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
     ui.set_on_top(app_settings.always_on_top);
     ui.set_frameless(frameless); // before show(): the window is created with these decorations
     ui.global::<Theme>().set_dark(dark);
+    ui.set_ui_font(ui_font(&app_settings.language).into());
     ui.set_initial_width(width as f32);
     ui.set_initial_height(height as f32);
     ui.set_tile_width(tile_w as f32);
@@ -475,7 +484,7 @@ pub fn open(cfg: Config) -> Result<Picker, slint::PlatformError> {
         ui: ui.as_weak(),
         store,
         i18n,
-        browsers: RefCell::new(browsers),
+        browsers,
         visible,
         columns,
         close_after_launch: app_settings.close_after_url_rule_match,

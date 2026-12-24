@@ -8,7 +8,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -19,16 +19,21 @@ use windows::Win32::Storage::Xps::PrintWindow;
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::Controls::EM_SETSEL;
 use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GCLP_HICON, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW,
-    GetClientRect, GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW,
-    GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL, IsWindowVisible,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR, WM_GETICON, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    EnumChildWindows, EnumWindows, GCLP_HICON, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW,
+    GetClassNameW, GetClientRect, GetForegroundWindow, GetLayeredWindowAttributes,
+    GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL,
+    IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, PostMessageW, SendMessageW, WM_CHAR,
+    WM_COMMAND, WM_GETICON, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, Owned, PWSTR};
 
 pub const VK_ESCAPE: u16 = 0x1B;
 pub const VK_RETURN: u16 = 0x0D;
@@ -63,6 +68,28 @@ pub fn wait_for<T>(what: &str, secs: u64, mut f: impl FnMut() -> Option<T>) -> T
 
 pub fn sleep_ms(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
+}
+
+// ---------------------------------------------------------------- recording browser
+
+/// The dummy browser (`recorder.rs`), compiled once per test binary.
+fn recorder_exe() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join(concat!(
+            "recorder-",
+            env!("CARGO_CRATE_NAME"),
+            ".exe"
+        ));
+        let built = Command::new("rustc")
+            .args(["--edition", "2024", "-o"])
+            .arg(&exe)
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/recorder.rs"))
+            .status()
+            .unwrap();
+        assert!(built.success(), "could not build the recorder");
+        exe
+    })
 }
 
 // ---------------------------------------------------------------- sandbox
@@ -116,7 +143,7 @@ impl Sandbox {
         write("logsettings.json", &read("logsettings.json"));
         write("urlrules.json", &json!([])); // no rule may launch anything
 
-        // Slot 1 (default): an exe that does not exist; slot 2: cmd.exe, which exits at once.
+        // Slot 1 (default): an exe that does not exist; slot 2: the recorder, which exits at once.
         let template = read("browsers.json")[0].clone();
         let browser = |n: u32, name: &str, exe: &str, args: &str| {
             let mut b = template.clone();
@@ -135,7 +162,7 @@ impl Sandbox {
             "browsers.json",
             &json!([
                 browser(1, "Missing", r"C:\bs-e2e-does-not-exist\browser.exe", ""),
-                browser(2, "Dummy", r"C:\Windows\System32\cmd.exe", "/c exit"),
+                browser(2, "Dummy", &recorder_exe().to_string_lossy(), ""),
             ]),
         );
         Self {
@@ -151,6 +178,57 @@ impl Sandbox {
 
     pub fn dir(&self) -> PathBuf {
         self.root.join("BrowserSelectorRust")
+    }
+
+    /// Makes the recorder the only (and default) browser.
+    pub fn use_recorder(&self) {
+        let mut list: Value = serde_json::from_slice(&self.file("browsers.json")).unwrap();
+        let mut b = list[0].clone();
+        b["Name"] = json!("Recorder");
+        b["DisplayName"] = json!("Recorder");
+        b["ExecutablePath"] = json!(recorder_exe());
+        b["Arguments"] = json!("");
+        list = json!([b]);
+        std::fs::write(self.dir().join("browsers.json"), list.to_string()).unwrap();
+    }
+
+    /// The URLs the recorder has received, oldest first.
+    pub fn records(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(self.root.join("records")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "url"))
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .collect()
+    }
+
+    /// Waits for `n` records, then a little longer so that a duplicate would show up.
+    pub fn wait_records(&self, n: usize) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(20);
+        while self.records().len() < n && Instant::now() < end {
+            sleep_ms(50);
+        }
+        sleep_ms(500);
+        self.records()
+    }
+
+    /// Waits until no instance is left, including ones the test did not start itself (links
+    /// reopened by an exiting primary).
+    pub fn wait_idle(&self) {
+        wait_for("free instance slot", 20, || {
+            (!bs_win::single_instance::is_taken(&self.instance)).then_some(())
+        });
+    }
+
+    pub fn clear_records(&self) {
+        let _ = std::fs::remove_dir_all(self.root.join("records"));
     }
 
     pub fn file(&self, name: &str) -> Vec<u8> {
@@ -194,6 +272,7 @@ impl Sandbox {
             .env("LOCALAPPDATA", &self.root)
             .env("BS_INSTANCE_NAME", &self.instance)
             .env("BS_REG_NAME", &self.reg_name)
+            .env("BS_RECORD_DIR", self.root.join("records"))
             // Never the real GitHub: a closed loopback port unless a test starts a fake server.
             .env("BS_UPDATE_API", "http://127.0.0.1:9")
             .stdin(Stdio::null())
@@ -467,22 +546,119 @@ impl Win {
     }
 }
 
+/// Types `path` into the process's native open / save dialog and confirms it. `preset` is the
+/// start of the name the dialog opens with ("" for none).
+pub fn choose_file(p: &mut Proc, path: &Path, preset: &str) {
+    let pid = p.pid();
+    let dialog = wait_for("file dialog", 15, || {
+        windows_of(pid)
+            .into_iter()
+            .find(|w| w.visible && w.is_dialog())
+    });
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        // SAFETY: `l` is the `&mut Vec` passed to EnumChildWindows below, alive for the call.
+        unsafe {
+            if text_of(|b| GetClassNameW(h, b)) == "Edit" && IsWindowVisible(h).as_bool() {
+                (*(l.0 as *mut Vec<isize>)).push(h.0 as isize);
+            }
+        }
+        true.into()
+    }
+    // Found by its preset name, which also shows that the dialog has filled it in.
+    let edit = wait_for("file name box", 15, || {
+        let mut edits: Vec<isize> = Vec::new();
+        // SAFETY: the callback only runs during this call.
+        unsafe {
+            let _ = EnumChildWindows(
+                Some(dialog.h()),
+                Some(each),
+                LPARAM(&mut edits as *mut _ as isize),
+            );
+        }
+        edits
+            .into_iter()
+            .map(|h| HWND(h as *mut c_void))
+            .find(|&h| edit_text(h).starts_with(preset))
+    });
+    sleep_ms(1500);
+    let typed = path.to_string_lossy();
+    // Typed over the preset like a user would: on CI (Windows Server) the save dialog showed a
+    // name set with WM_SETTEXT, but saved somewhere else.
+    // SAFETY: plain messages without pointers.
+    unsafe {
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        for c in typed.encode_utf16() {
+            SendMessageW(edit, WM_CHAR, Some(WPARAM(c as usize)), None);
+        }
+    }
+    sleep_ms(300);
+    assert_eq!(edit_text(edit), typed, "the file name box changed");
+    dialog.post(WM_COMMAND, 1, 0); // IDOK
+    wait_for("file dialog to close", 15, || {
+        windows_of(pid)
+            .iter()
+            .all(|w| !(w.visible && w.is_dialog()))
+            .then_some(())
+    });
+}
+
+/// Text of an edit box in another process (GetWindowText does not read those).
+fn edit_text(h: HWND) -> String {
+    let mut buf = [0u16; 1024];
+    // SAFETY: WM_GETTEXT is marshalled across processes; WPARAM is the size of `buf`.
+    let n = unsafe {
+        SendMessageW(
+            h,
+            WM_GETTEXT,
+            Some(WPARAM(buf.len())),
+            Some(LPARAM(buf.as_mut_ptr() as isize)),
+        )
+    };
+    String::from_utf16_lossy(&buf[..n.0 as usize])
+}
+
 fn text_of(f: impl Fn(&mut [u16]) -> i32) -> String {
     let mut buf = [0u16; 256];
     let n = f(&mut buf).max(0) as usize;
     String::from_utf16_lossy(&buf[..n])
 }
 
+/// Pickers / settings windows of any process running the exe under test, so also of one that
+/// a test did not start itself. An installed instance has another path and is never matched.
+pub fn windows_of_test_exe() -> Vec<Win> {
+    let exe = env!("CARGO_BIN_EXE_browser-selector");
+    windows_where(|pid| image_of(pid).is_some_and(|p| p.eq_ignore_ascii_case(exe)))
+        .into_iter()
+        .filter(|w| w.visible && !w.title.is_empty() && !w.is_dialog())
+        .collect()
+}
+
+fn image_of(pid: u32) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: the handle is closed by `Owned`; `len` carries the buffer size in and out.
+    unsafe {
+        let h = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+        QueryFullProcessImageNameW(*h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+            .ok()?;
+    }
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
 /// Top-level windows of the process, topmost first (z-order).
 pub fn windows_of(pid: u32) -> Vec<Win> {
-    struct Ctx(u32, Vec<Win>);
+    windows_where(|owner| owner == pid)
+}
+
+fn windows_where(wanted: impl Fn(u32) -> bool) -> Vec<Win> {
+    struct Ctx<'a>(&'a dyn Fn(u32) -> bool, Vec<Win>);
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         // SAFETY: `l` is the `&mut Ctx` passed to EnumWindows below, alive for the call.
         unsafe {
             let ctx = &mut *(l.0 as *mut Ctx);
             let mut owner = 0u32;
             GetWindowThreadProcessId(h, Some(&mut owner));
-            if owner == ctx.0 {
+            if (ctx.0)(owner) {
                 ctx.1.push(Win {
                     hwnd: h.0 as isize,
                     class: text_of(|b| GetClassNameW(h, b)),
@@ -495,7 +671,7 @@ pub fn windows_of(pid: u32) -> Vec<Win> {
         }
         true.into()
     }
-    let mut ctx = Ctx(pid, Vec::new());
+    let mut ctx = Ctx(&wanted, Vec::new());
     // SAFETY: the callback only runs during this call.
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut ctx as *mut Ctx as isize));

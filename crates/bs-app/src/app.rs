@@ -11,18 +11,29 @@ use bs_core::model::{AppSettings, Browser, LogSettings, UrlRule, VisualSettings}
 use bs_core::settings_store::SettingsStore;
 use bs_core::{rules, url};
 use bs_win::message_box;
-use bs_win::single_instance::{self, Instance};
+use bs_win::single_instance::{self, Instance, Primary};
 use slint::ComponentHandle;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const APP_NAME: &str = "BrowserSelector";
 const DEBUG_MEM_FLAG: &str = "--debug-mem";
+/// How long a second process keeps trying to hand its command line over.
+const SEND_LIMIT: Duration = Duration::from_secs(10);
+
+/// Command lines from later instances that have not been handled yet.
+static INBOX: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// Set once the event loop is told to quit: from then on messages stay in `INBOX`.
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// What to do after the command line and settings are known.
 #[derive(Debug, PartialEq, Eq)]
@@ -121,23 +132,41 @@ pub fn log_mem(enabled: bool, label: &str) {
     }
 }
 
-/// Launches `browsers[index]` and records the usage (`UseCount`, `LastUsed`) in browsers.json.
+/// Launches `b` and records the usage (`UseCount`, `LastUsed`) in browsers.json.
 /// A failed save is only logged: the browser did start.
 pub fn launch_browser(
     store: &SettingsStore,
-    browsers: &mut Vec<Browser>,
-    index: usize,
+    b: &Browser,
     url: &str,
+    i18n: &I18n,
 ) -> io::Result<()> {
-    let b = &mut browsers[index];
-    log::info!("launching {} ({}) with {url}", b.name, b.executable_path);
+    let length = url.encode_utf16().count();
+    if length > cli::MAX_URL_LENGTH {
+        let text = i18n.format("Error.UrlTooLong", &[&length, &cli::MAX_URL_LENGTH]);
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, text));
+    }
+    let shown = url::for_log(url);
+    log::info!("launching {} ({}) with {shown}", b.name, b.executable_path);
     bs_win::launch::launch(&b.executable_path, &b.arguments, url)?;
+    record_use(store, b.id);
+    Ok(())
+}
+
+/// Counts a launch on the file as it is now, not as it was when the picker opened, so that
+/// changes saved meanwhile survive. Nothing is written if the browser is not in it.
+fn record_use(store: &SettingsStore, id: Uuid) {
+    let mut browsers = match store.load_browsers() {
+        Ok(list) => list,
+        Err(e) => return log::warn!("usage not recorded; browsers.json: {e}"),
+    };
+    let Some(b) = browsers.iter_mut().find(|b| b.id == id) else {
+        return log::warn!("usage not recorded; browser {id} is not in browsers.json");
+    };
     b.use_count += 1;
     b.last_used = time::utc_now().iso8601();
-    if let Err(e) = store.save(browsers) {
+    if let Err(e) = store.save(&browsers) {
         log::warn!("could not save browsers.json: {e}");
     }
-    Ok(())
 }
 
 /// Loads browsers.json; detects (and saves) browsers when the file is missing or empty.
@@ -202,6 +231,8 @@ struct App {
     picker: RefCell<Option<Picker>>,
     settings: RefCell<Option<SettingsWindow>>,
     tray: RefCell<Option<Tray>>,
+    /// Counts pickers, so that a close request cannot hit the picker that replaced its target.
+    generation: Cell<u32>,
 }
 
 thread_local! {
@@ -215,9 +246,80 @@ fn with_app(f: impl FnOnce(&App)) {
     }
 }
 
+/// Ends the event loop; whatever is still in the inbox is handed to a new process.
+pub fn quit() {
+    QUITTING.store(true, Ordering::Release);
+    let _ = slint::quit_event_loop();
+}
+
+fn inbox() -> MutexGuard<'static, VecDeque<String>> {
+    INBOX.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs on the pipe thread: queue first, then wake the UI thread.
+fn on_message(message: String) {
+    inbox().push_back(message);
+    // Fails before the event loop exists; `run` drains the queue when it starts it.
+    let _ = slint::invoke_from_event_loop(handle_inbox);
+}
+
+fn handle_inbox() {
+    with_app(|app| {
+        while !QUITTING.load(Ordering::Acquire) {
+            // A separate statement: the lock must not be held while handling the message.
+            let next = inbox().pop_front();
+            let Some(message) = next else { break };
+            let opts = cli::parse(ipc::decode(&message));
+            if opts.quit {
+                quit();
+            } else {
+                app.launch(opts);
+            }
+        }
+    });
+}
+
+/// Gives up the instance slot, restarts after an applied update, and opens the links that
+/// arrived too late to be handled here, each in a new process.
+fn release(primary: Option<Primary>, instance: &str) {
+    drop(primary); // stops and joins the pipe thread: nothing is queued after this
+    let restarted = update_ui::restart_if_requested();
+    let late: Vec<Vec<String>> = inbox()
+        .drain(..)
+        .map(|m| ipc::decode(&m))
+        .filter(|args| {
+            let opts = cli::parse(args);
+            !opts.quit && opts.url.is_some()
+        })
+        .collect();
+    if late.is_empty() {
+        return;
+    }
+    // The updated exe must get the slot first, or it would not end up resident.
+    let start = Instant::now();
+    while restarted && !single_instance::is_taken(instance) && start.elapsed() < SEND_LIMIT {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for args in late {
+        let spawned = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).args(args).spawn());
+        if let Err(e) = spawned {
+            log::error!("could not reopen a late link: {e}");
+        }
+    }
+}
+
 /// Asks the UI thread to close (drop) the picker. Safe to call from the picker's own callbacks.
 pub fn request_close() {
-    let _ = slint::invoke_from_event_loop(|| with_app(App::close_picker));
+    let mut generation = 0;
+    with_app(|app| generation = app.generation.get());
+    let _ = slint::invoke_from_event_loop(move || {
+        with_app(|app| {
+            if app.generation.get() == generation {
+                app.close_picker();
+            }
+        });
+    });
 }
 
 /// Opens the settings window, or brings the open one to the front.
@@ -284,8 +386,21 @@ impl App {
 
     /// One launch request: the first command line and every forwarded one take this path.
     /// Returns false if something failed (already reported to the user).
-    fn launch(&self, opts: Options) -> bool {
+    fn launch(&self, mut opts: Options) -> bool {
         let loaded = load_all(&self.store());
+        let inner = opts
+            .url
+            .as_deref()
+            .and_then(|u| url::strip_protocol(u, &loaded.app.custom_protocol));
+        if let Some(inner) = inner {
+            // Any web page can trigger the protocol, so it must not reach local files.
+            opts.url = if url::is_local(&inner) {
+                log::warn!("ignored a local file sent through the custom protocol");
+                None
+            } else {
+                Some(inner)
+            };
+        }
         let startup = decide(&opts, &loaded.app, &loaded.rules, &loaded.browsers);
         log::info!("startup decision: {startup:?}");
         match startup {
@@ -299,6 +414,7 @@ impl App {
             Startup::Picker { focus, delay } => {
                 // A picker that is already open is replaced: new URL, fresh countdown, on top.
                 self.close_picker_window();
+                self.generation.set(self.generation.get().wrapping_add(1));
                 let result = picker::open(picker::Config {
                     store: self.store(),
                     browsers: loaded.browsers,
@@ -327,13 +443,13 @@ impl App {
     }
 
     fn launch_direct(&self, id: Uuid, opts: &Options, loaded: Loaded) -> bool {
-        let mut browsers = loaded.browsers;
         let url = url::add_protocol_if_needed(opts.url.as_deref().unwrap_or_default());
-        let result = browsers
+        let result = loaded
+            .browsers
             .iter()
-            .position(|b| b.id == id)
+            .find(|b| b.id == id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "browser not found"))
-            .and_then(|i| launch_browser(&self.store(), &mut browsers, i, &url));
+            .and_then(|b| launch_browser(&self.store(), b, &url, &loaded.i18n));
         log_mem(self.debug_mem, "after direct launch");
         if let Err(e) = result {
             log::error!("launch failed: {e}");
@@ -394,7 +510,7 @@ impl App {
         bs_win::memory::trim();
         log_mem(self.debug_mem, "settings closed + trim");
         if !self.resident && self.picker.borrow().is_none() {
-            let _ = slint::quit_event_loop();
+            quit();
         }
     }
 
@@ -404,7 +520,7 @@ impl App {
         bs_win::memory::trim();
         log_mem(self.debug_mem, "picker closed + trim");
         if !self.resident && self.settings.borrow().is_none() {
-            let _ = slint::quit_event_loop();
+            quit();
         }
     }
 }
@@ -475,43 +591,40 @@ pub fn run() -> ExitCode {
 
     // Fast path: a second process hands its command line over and leaves, before anything
     // heavy (Slint, settings) is initialised. The handler only runs in the primary.
-    let on_message = |message: String| {
-        let _ = slint::invoke_from_event_loop(move || {
-            let opts = cli::parse(ipc::decode(&message));
-            if opts.quit {
-                let _ = slint::quit_event_loop();
-                return;
-            }
-            with_app(|app| {
-                app.launch(opts);
-            });
-        });
-    };
     // BS_INSTANCE_NAME lets the end-to-end tests run beside a real instance.
-    let instance = match std::env::var("BS_INSTANCE_NAME") {
-        Ok(name) if !name.is_empty() => single_instance::acquire_named(&name, on_message),
-        _ => single_instance::acquire(on_message),
-    };
-    let _primary = match instance {
-        Ok(Instance::Secondary(second)) => {
-            return match second.send(&ipc::encode(&args)) {
-                Ok(()) => ExitCode::SUCCESS,
+    let instance = std::env::var("BS_INSTANCE_NAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| single_instance::DEFAULT_NAME.to_owned());
+    let message = ipc::encode(&args);
+    let start = Instant::now();
+    let primary = loop {
+        match single_instance::acquire_named(&instance, on_message) {
+            Ok(Instance::Secondary(second)) => match second.send(&message) {
+                Ok(()) => return ExitCode::SUCCESS,
+                // Not received, so the primary was exiting: claim the slot, or try again.
+                Err(_) if start.elapsed() < SEND_LIMIT => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 Err(e) => {
                     message_box::error(
                         None,
                         APP_NAME,
                         &format!("Could not reach the running instance: {e}"),
                     );
-                    ExitCode::FAILURE
+                    return ExitCode::FAILURE;
                 }
-            };
+            },
+            Ok(Instance::Primary(p)) => break Some(p),
+            // Without the slot we still work, just not as a single instance.
+            Err(_) => break None,
         }
-        // `--quit` with nothing running: nothing to do.
-        Ok(Instance::Primary(_)) if opts.quit => return ExitCode::SUCCESS,
-        Ok(Instance::Primary(p)) => Some(p),
-        // Without the slot we still work, just not as a single instance.
-        Err(_) => None,
     };
+    // `--quit` with nothing running: nothing to do.
+    if opts.quit && primary.is_some() {
+        release(primary, &instance);
+        return ExitCode::SUCCESS;
+    }
 
     let appdata = appdata();
     let store = SettingsStore::new(appdata.join("BrowserSelectorRust"));
@@ -524,7 +637,13 @@ pub fn run() -> ExitCode {
         &store.dir().join("logs"),
         debug_mem,
     );
-    log::info!("start: {opts:?}");
+    // The command line can carry passwords and tokens: only scheme and host are logged.
+    let shown = Options {
+        url: opts.url.as_deref().map(url::for_log),
+        unrecognized: vec!["(hidden)".into(); opts.unrecognized.len()],
+        ..opts.clone()
+    };
+    log::info!("start: {shown:?}");
     log::info!("process was created {started:.0} ms before main");
     log_mem(debug_mem, "main start");
     match imported {
@@ -532,7 +651,7 @@ pub fn run() -> ExitCode {
         Ok(n) => log::info!("imported {n} settings files from the WPF version"),
         Err(e) => log::warn!("legacy import failed: {e}"),
     }
-    if _primary.is_none() {
+    if primary.is_none() {
         log::warn!("single instance slot unavailable; running unshared");
     }
     let app_settings = app_settings.unwrap_or_else(|e| {
@@ -548,8 +667,7 @@ pub fn run() -> ExitCode {
             rest => rest.to_vec(),
         };
         let ok = update_ui::run_now(store.dir(), restart);
-        drop(_primary);
-        update_ui::restart_if_requested();
+        release(primary, &instance);
         return if ok {
             ExitCode::SUCCESS
         } else {
@@ -566,6 +684,7 @@ pub fn run() -> ExitCode {
         picker: RefCell::new(None),
         settings: RefCell::new(None),
         tray: RefCell::new(None),
+        generation: Cell::new(0),
     });
     APP.with(|a| a.set(app.clone()).ok());
 
@@ -585,6 +704,8 @@ pub fn run() -> ExitCode {
     }
     if !done {
         update_ui::start(app.resident);
+        // Messages that arrived before the event loop existed.
+        let _ = slint::invoke_from_event_loop(handle_inbox);
         loop_result = slint::run_event_loop_until_quit();
     }
     // Remove the tray icon and the picker before the instance slot is released.
@@ -592,9 +713,7 @@ pub fn run() -> ExitCode {
     app.close_picker_window();
     app.settings.borrow_mut().take();
     log_mem(debug_mem, "before exit");
-    // An applied update: the instance slot goes first, then the new exe starts.
-    drop(_primary);
-    update_ui::restart_if_requested();
+    release(primary, &instance);
     match loop_result {
         Ok(()) if ok => ExitCode::SUCCESS,
         Ok(()) => ExitCode::FAILURE,
@@ -640,6 +759,28 @@ mod tests {
                 browser("Off", true, false),
             ],
         )
+    }
+
+    #[test]
+    fn usage_is_recorded_only_for_a_browser_in_a_readable_file() {
+        let dir = std::env::temp_dir().join(format!("bs-record-use-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::new(&dir);
+        let file = dir.join("browsers.json");
+        let b = browser("Chrome", true, true);
+
+        record_use(&store, b.id); // no file: none is created
+        assert!(!file.exists());
+        std::fs::write(&file, "{ damaged").unwrap();
+        record_use(&store, b.id);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ damaged");
+
+        store.save(&vec![b.clone()]).unwrap();
+        record_use(&store, Uuid::new_v4());
+        assert_eq!(store.load_browsers().unwrap()[0].use_count, 0);
+        record_use(&store, b.id);
+        assert_eq!(store.load_browsers().unwrap()[0].use_count, 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

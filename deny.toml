@@ -1,0 +1,35 @@
+# cargo-deny: run `cargo deny check` (CI does). Keep [licenses] in step with about.toml.
+[graph]
+# Only what ships: the Windows build.
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# Every advisory fails. An ignored one needs `{ id = "...", reason = "..." }`.
+ignore = []
+
+[licenses]
+# The same list as `accepted` in about.toml, which also covers only what ships.
+# Slint is used under the royalty-free licence, so GPL must never be listed here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+# Some of them are only needed by one of the two tools.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow" # transitive duplicates are not ours to fix
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

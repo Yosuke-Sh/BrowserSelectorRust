@@ -1,4 +1,5 @@
-# Builds the release exe and the Inno Setup installer into dist/.
+# Builds the release exe, the third-party licence file and the Inno Setup installer into dist/.
+# Needs cargo-about: cargo install cargo-about --locked --version 0.9.3 --features cli
 # Usage: scripts/build-installer.ps1 [-SkipBuild]
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,16 @@ if (-not $SkipBuild) {
     try { cargo build --release -p bs-app; if ($LASTEXITCODE) { throw 'cargo build failed' } } finally { Pop-Location }
 }
 New-Item -ItemType Directory -Force "$root\dist" | Out-Null
+
+# cargo-about only warns (even with --fail) when it has to leave a licence text out, so look for that.
+$ErrorActionPreference = 'Continue'
+$about = cargo about generate --locked --fail -m "$root\crates\bs-app\Cargo.toml" -c "$root\about.toml" `
+    -o "$root\dist\THIRD-PARTY-LICENSES.txt" "$root\about.hbs" 2>&1 | ForEach-Object { "$_" }
+$aboutExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$about | Write-Host
+if ($aboutExit -or ($about -match 'has no license file')) { throw 'cargo about failed: see the messages above' }
+
 & $iscc "/DMyAppVersion=$version" "/DMyAppNumericVersion=$numeric" "$root\installer\BrowserSelectorRust.iss"
 if ($LASTEXITCODE) { throw 'ISCC failed' }
 Write-Host "Installer: $root\dist\BrowserSelectorRust-Setup-$version.exe"

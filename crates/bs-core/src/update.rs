@@ -3,7 +3,8 @@
 //! replacement live in `bs-app`.
 //!
 //! Release layout (see `.github/workflows/release.yml`), for tag `vX.Y.Z`:
-//! - `browser-selector-X.Y.Z-x64.zip`: `browser-selector.exe` (what the updater installs)
+//! - `browser-selector-X.Y.Z-x64.zip`: `browser-selector.exe` (what the updater installs; the
+//!   licence files beside it are ignored)
 //! - `BrowserSelectorRust-Setup-X.Y.Z.exe`: installer (fallback when the exe is not writable)
 //! - `SHA256SUMS.txt`: `<hex>  <file name>` lines for the files above
 
@@ -403,6 +404,19 @@ mod tests {
         let rels = [release("v2.0.0-rc.1", false, false)];
         assert!(select_update(&rels, &v("1.0.0"), false, "").is_none());
         assert!(select_update(&rels, &v("1.0.0"), true, "").is_some());
+    }
+
+    #[test]
+    fn release_candidate_updates_to_the_final_version() {
+        let rels = [
+            release("v1.0.0-rc.1", true, false),
+            release("v1.0.0", false, false),
+        ];
+        let u = select_update(&rels, &v("1.0.0-rc.1"), false, "").unwrap();
+        assert_eq!(u.version, "1.0.0");
+        assert_eq!(u.zip.unwrap().name, "browser-selector-1.0.0-x64.zip");
+        // Never back to the candidate, even with prereleases on.
+        assert_eq!(select_update(&rels, &v("1.0.0"), true, ""), None);
     }
 
     #[test]

@@ -8,3 +8,5 @@ target-*/
 !assets/icons/*.png
 !assets/images/*.png
 dist/
+graphify-out/
+.claude/settings.local.json

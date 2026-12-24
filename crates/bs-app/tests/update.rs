@@ -1,6 +1,6 @@
 //! Updater tests against a fake release server on 127.0.0.1 (never the real GitHub: the
 //! exe only accepts plain HTTP for a loopback `BS_UPDATE_API`). The "new" exe is a copy of the
-//! real one with its version string patched to 9.9.9; the "old" exe is another copy, replaced
+//! real one with its version string patched to 9.9.9 (`NEW`); the "old" exe is another copy, replaced
 //! in a temp dir by `--update-now`. Run: `cargo test --release -p bs-app --test update`.
 
 mod common;
@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const REAL: &str = env!("CARGO_PKG_VERSION");
-const NEW: &str = "9.9.9";
+/// "9.9.9", or longer: as long as `REAL` (so a release candidate can be patched too).
+const NEW: &str = "9.9.99999999999999".split_at(REAL.len()).0;
 
 struct Fixture {
     new_exe: Vec<u8>,
@@ -43,6 +44,11 @@ fn fixture() -> &'static Fixture {
             let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut zip));
             let opts = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
+            // Like the real zip: files beside the exe, which the updater must leave alone.
+            for extra in ["LICENSE", "THIRD-PARTY-LICENSES.txt"] {
+                w.start_file(extra, opts).unwrap();
+                w.write_all(b"licence text").unwrap();
+            }
             w.start_file(bs_core::update::EXE_NAME, opts).unwrap();
             w.write_all(&exe).unwrap();
             w.finish().unwrap();
@@ -98,7 +104,7 @@ impl Fake {
         }
         let releases = json!([
             {"tag_name": "v0.0.1", "draft": false, "prerelease": false, "html_url": "x", "assets": []},
-            {"tag_name": "v9.9.9", "draft": false, "prerelease": false,
+            {"tag_name": format!("v{NEW}"), "draft": false, "prerelease": false,
              "html_url": format!("{url}/release"), "assets": assets},
             {"tag_name": "v99.0.0", "draft": true, "prerelease": false, "html_url": "x", "assets": []},
         ]);
@@ -232,7 +238,10 @@ fn update_replaces_the_exe_and_restarts_it() {
     assert_eq!(std::fs::read(&exe).unwrap(), fixture().new_exe);
     updates_dir_is_clean(&sb);
     let log = sb.log_text();
-    assert!(log.contains("replaced the exe with 9.9.9"), "{log}");
+    assert!(
+        log.contains(&format!("replaced the exe with {NEW}")),
+        "{log}"
+    );
 
     let hits = fake.hits();
     assert!(
@@ -345,7 +354,7 @@ fn resident_check_finds_the_update_and_memory_returns_to_baseline() {
 
     let settings: serde_json::Value = serde_json::from_slice(&sb.file("appsettings.json")).unwrap();
     assert!(settings["LastUpdateCheckUtc"].is_string(), "{settings}");
-    assert!(std::fs::read_to_string(&cache).unwrap().contains("9.9.9"));
+    assert!(std::fs::read_to_string(&cache).unwrap().contains(NEW));
     assert_eq!(
         fake.hits().len(),
         1,
@@ -421,7 +430,9 @@ fn picker_banner_shows_the_cached_update_and_later_hides_it() {
     let plain = {
         let sb = Sandbox::new(|a| a["CheckForUpdates"] = json!(true));
         let mut p = sb.spawn(&["https://example.com"]);
-        banner_strip(&p.wait_main_window())
+        let win = p.wait_main_window();
+        sleep_ms(500); // not before the first frame
+        banner_strip(&win)
     };
     let sb = Sandbox::new(|a| a["CheckForUpdates"] = json!(true));
     cached_update(&sb);

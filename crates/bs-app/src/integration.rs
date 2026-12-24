@@ -2,7 +2,10 @@
 //! protocol. Everything uses `current_exe()`, and a moved exe is re-registered at startup.
 
 use bs_core::model::AppSettings;
-use bs_win::{autostart, browser_registration as browser, protocol};
+use bs_win::{autostart, browser_registration as browser, protocol, uninstall};
+
+/// Inno Setup's entry for the `AppId` in installer/BrowserSelectorRust.iss.
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{06DFBE41-4A8D-4C77-9AD2-2C8156331EBF}_is1";
 
 /// Name of the Run value and of the browser registration (distinct from the WPF app).
 /// `BS_REG_NAME` lets the tests use throwaway names.
@@ -42,6 +45,19 @@ pub fn set_autostart(on: bool) -> std::io::Result<()> {
 /// are rewritten. Nothing is created that the user did not ask for.
 pub fn refresh_stale(app: &AppSettings) {
     let Ok(exe) = exe_path() else { return };
+    if let Some(dir) = std::path::Path::new(&exe).parent() {
+        let dir = dir.to_string_lossy();
+        match uninstall::sync_version(
+            UNINSTALL_KEY,
+            &dir,
+            "BrowserSelector (Rust)",
+            bs_core::version(),
+        ) {
+            Ok(true) => log::info!("installed apps entry: version updated"),
+            Ok(false) => {}
+            Err(e) => log::warn!("installed apps entry: could not update: {e}"),
+        }
+    }
     let name = reg_name();
     let mut fixes: Vec<(&str, std::io::Result<()>)> = Vec::new();
     if autostart::is_registered(&name) && !autostart::is_current(&name, &exe) {
